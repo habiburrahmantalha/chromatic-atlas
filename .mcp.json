@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "chromatic-atlas": {
+      "command": "node",
+      "args": ["tools/atlas-mcp.cjs"]
+    }
+  }
+}

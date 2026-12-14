@@ -1,0 +1,45 @@
+# Chromatic Atlas — instructions for AI agents
+
+Chromatic Atlas generates accessible light and dark app color themes. You do not need the browser UI: use the CLI or the MCP server below. Both use the same engine as the playground (`src/theme-core.js`), so results match what a person sees there.
+
+## Making a theme for a user
+
+1. **Choose a palette.** Run `node tools/atlas.cjs options` (or the MCP tool `list_options`). Match the user's request to a palette's mood and use. If they give a brand color, start from the closest palette and override `primary` (and usually `focus`, `selected` and `link`) in each mode.
+2. **Create it with fixes:**
+   ```sh
+   node tools/atlas.cjs create --palette lagoon --name "Acme" --font inter \
+     --set light.primary=#2F5D50 --set dark.primary=#8FC7B5 --fix --out acme.preset.json
+   ```
+3. **Confirm contrast:** `node tools/atlas.cjs audit acme.preset.json` must report `66/66`. If `--fix` reports unresolved pairs, no single-role change can pass them. Change the conflicting roles yourself (usually a fill and its `on…` label) and audit again.
+4. **Export what the app needs:**
+   - `node tools/atlas.cjs export acme.preset.json --format css --out theme.css` writes CSS custom properties. Light mode is on `:root` and `[data-theme="light"]`, dark mode on `[data-theme="dark"]`.
+   - `--format tokens` writes a design-token JSON with the full audit.
+   - `--format preset` writes a JSON file a person can import into the playground to review the theme visually.
+5. **Report honestly.** Tell the user which palette you picked and why, what was overridden or auto-fixed, and that the audit covers role pairs only: rendered states, transparency and images still need checking in their app.
+
+## Rules
+
+- Colors must be opaque `#RGB` or `#RRGGBB`. Alpha, `rgb()` and color names are rejected.
+- Text, secondary text, links and labels on fills need **4.5:1**. Strong borders, focus rings and button fills need **3:1** against surfaces. `borderSubtle` is decorative and is not checked.
+- Roles: `canvas surface raised text secondary primary onPrimary hover pressed borderStrong borderSubtle focus selected onSelected subtle onSubtle link`. Every mode must define all 17.
+- Never edit the source palettes in `theme-tokens.json` to make a theme pass. Override roles in the preset instead.
+
+## MCP server
+
+`tools/atlas-mcp.cjs` is a zero-dependency stdio MCP server with five tools: `list_options`, `create_theme`, `audit_theme`, `fix_theme` and `export_theme`. Tools take and return preset objects. `export_theme` returns file text; save it where the user's app expects it.
+
+- **Claude Code:** registered in this repo's `.mcp.json`. To use it from any project:
+  `claude mcp add chromatic-atlas --scope user -- node /absolute/path/to/ui-ux/tools/atlas-mcp.cjs`
+- **Codex:** add to `~/.codex/config.toml`:
+  ```toml
+  [mcp_servers.chromatic-atlas]
+  command = "node"
+  args = ["/absolute/path/to/ui-ux/tools/atlas-mcp.cjs"]
+  ```
+- **Other MCP clients** (Cursor, Claude Desktop and others): command `node`, args `["/absolute/path/to/ui-ux/tools/atlas-mcp.cjs"]`.
+
+## Working on this repo
+
+- Requires Node 18 or later. There is no package install.
+- Edit `src/`, then run `python3 build-site.py`. Run `node --test tests/*.test.cjs` before finishing.
+- `tools/atlas-engine.cjs` holds the headless logic. Keep the CLI and MCP server as thin wrappers around it. Its font stacks mirror `exportFonts` in `src/app.js`; update both together.

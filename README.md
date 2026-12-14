@@ -28,6 +28,19 @@ Open http://127.0.0.1:8080. Presets stay in that browser and origin; export them
 - Six typography directions, custom keyboard-accessible menus, and CSS/token exports.
 - An editable 21-page FigCraft atlas, original token files, complete color-pair data, and native previews.
 
+## Use it from the command line or an AI agent
+
+The theme engine runs in Node 18 or later without the browser or any package install.
+
+```sh
+node tools/atlas.cjs options
+node tools/atlas.cjs create --palette lagoon --name "Acme" --set light.primary=#2F5D50 --fix --out acme.preset.json
+node tools/atlas.cjs audit acme.preset.json
+node tools/atlas.cjs export acme.preset.json --format css --out theme.css
+```
+
+AI agents such as Claude Code, Codex and Cursor can use the CLI directly, or connect to the bundled MCP server, `tools/atlas-mcp.cjs`. It offers five tools: `list_options`, `create_theme`, `audit_theme`, `fix_theme` and `export_theme`. Setup steps and agent instructions are in [AGENTS.md](AGENTS.md). Preset files work in both directions: import an agent's theme into the playground to review it, or export a preset from the playground for an agent to refine.
+
 ## Develop and deploy
 
 Edit `src/` and run `python3 build-site.py`. The Python standard-library build generates both the standalone HTML and `dist/index.html`; no package installation or backend is required.
