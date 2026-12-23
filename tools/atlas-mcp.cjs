@@ -4,7 +4,7 @@
 // Register it with an agent as: node /absolute/path/to/tools/atlas-mcp.cjs
 const engine = require('./atlas-engine.cjs');
 
-const SERVER = {name: 'chromatic-atlas', version: '1.0.0'};
+const SERVER = {name: 'chromatic-atlas', version: '1.1.0'};
 const PROTOCOL_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'];
 const {core} = engine;
 
@@ -32,13 +32,21 @@ const TOOLS = [
     run: () => engine.listOptions()
   },
   {
+    name: 'closest_palettes',
+    title: 'Find palettes for a brand color',
+    description: 'Ranks the source palettes by how close they are to a brand color, with their mood and use. For each one, shows the primary color that light and dark mode would end up with after contrast fixes and whether the brand color stays exact. Call this before create_theme when the user gives a brand color.',
+    inputSchema: {type: 'object', properties: {color: hex, limit: {type: 'integer', default: 3, description: 'How many palettes to return, 1 to 12'}}, required: ['color'], additionalProperties: false},
+    annotations: {readOnlyHint: true},
+    run: ({color, limit}) => engine.closestPalettes(color, limit)
+  },
+  {
     name: 'create_theme',
     title: 'Create a theme',
     description: 'Creates a light + dark theme preset from a source palette, optionally overriding individual roles (for example a brand primary color). Overriding primary also derives hover, pressed, focus, selected, onSelected and link from it in that mode, except roles you override too. With fix=true, failing contrast pairs are repaired, changing primary only when it cannot be seen against the surfaces. Returns the preset, derived roles, fixes, warnings to pass on to the user, and any contrast failures left.',
     inputSchema: {
       type: 'object',
       properties: {
-        palette: {type: 'string', enum: [...core.PALETTE_IDS], description: 'Source palette id from list_options'},
+        palette: {type: 'string', enum: [...core.PALETTE_IDS], description: 'Source palette id from list_options or closest_palettes'},
         name: {type: 'string', description: 'Theme name, 1–60 characters (defaults to the palette name)'},
         font: {type: 'string', enum: [...core.FONT_IDS], default: 'inter'},
         template: {type: 'string', enum: [...core.TEMPLATE_IDS], default: 'dashboard'},
@@ -76,7 +84,7 @@ const TOOLS = [
   {
     name: 'export_theme',
     title: 'Export theme',
-    description: 'Exports a preset as CSS custom properties (light on :root and [data-theme="light"], dark on [data-theme="dark"]), as a design-token JSON with the contrast audit, or as a preset JSON the playground can import. Returns the file text for you to save in the project.',
+    description: 'Exports a preset as CSS custom properties (follows the device light/dark setting unless data-theme="light" or "dark" is set on the root element), as a design-token JSON with the contrast audit, or as a preset JSON the playground can import. Returns the file text for you to save in the project.',
     inputSchema: {type: 'object', properties: {theme: presetSchema, format: {type: 'string', enum: engine.FORMATS, default: 'css'}}, required: ['theme'], additionalProperties: false},
     annotations: {readOnlyHint: true},
     text: true,
@@ -121,7 +129,7 @@ function handle(message) {
       protocolVersion: PROTOCOL_VERSIONS.includes(requested) ? requested : PROTOCOL_VERSIONS[0],
       capabilities: {tools: {listChanged: false}},
       serverInfo: SERVER,
-      instructions: 'Generate app color themes: list_options → create_theme (fix=true) → audit_theme → export_theme, then save the exported text in the project.'
+      instructions: 'Generate app color themes: list_options (or closest_palettes for a brand color) → create_theme (fix=true) → audit_theme → export_theme, then save the exported text in the project.'
     }};
   }
   if (method === 'ping') return {result: {}};

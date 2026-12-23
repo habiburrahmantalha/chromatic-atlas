@@ -176,6 +176,14 @@ test('Setting primary, then Fix all, matches the agent tools for every palette a
   });
 });
 
+test('CSS exports are identical in the playground and the agent tools for every font', () => {
+  const app = boot();
+  for (const font of engine.core.FONT_IDS) {
+    app.run(`state.font = '${font}'; draft.font = '${font}'`);
+    assert.equal(app.run('cssExport()'), engine.exportTheme(engine.createTheme({palette: data.palettes[0].id, font}).theme, 'css'), font);
+  }
+});
+
 test('Primary edits keep customized roles, refresh their fields, undo in one step, and can be switched off', () => {
   const app = boot();
   const source = data.palettes[0].light;

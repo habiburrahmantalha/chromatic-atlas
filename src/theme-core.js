@@ -297,6 +297,39 @@
     return {theme, changes, warnings};
   }
 
+  // CSS custom properties for both modes. Dark applies when data-theme="dark" is set, or when the
+  // device prefers dark and the root element has no data-theme. fonts is {body, display, mono}.
+  function themeCss({name, sourceColors, light, dark, semantic, fonts}) {
+    const themes = {light, dark};
+    const declarations = (mode, indent) => [
+      `color-scheme: ${mode};`,
+      ...TOKENS.map(token => `--${token.replace(/[A-Z]/g, c => '-' + c.toLowerCase())}: ${themes[mode][token]};`),
+      ...Object.entries(semantic[mode]).flatMap(([status, pair]) => [`--${status}-fg: ${pair.fg};`, `--${status}-bg: ${pair.bg};`]),
+      `--font-body: ${fonts.body};`, `--font-heading: ${fonts.display};`, `--font-mono: ${fonts.mono};`
+    ].map(line => indent + line).join('\n');
+    return `/* Chromatic Atlas · ${name.replace(/\*\//g, '* /')}
+   Opaque sRGB theme tokens; validate rendered states.
+   Source palette: ${sourceColors.join(', ')}
+   Follows the device's light/dark setting. Set data-theme="light" or "dark" on <html> to choose.
+   Font binaries are bundled with the playground only.
+   Supply the named fonts or use the fallback stack in your app. */
+
+:root, [data-theme="light"] {
+${declarations('light', '  ')}
+}
+
+[data-theme="dark"] {
+${declarations('dark', '  ')}
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) {
+${declarations('dark', '    ')}
+  }
+}
+`;
+  }
+
   function validatePreset(input) {
     const required = ['version', 'name', 'basePaletteId', 'font', 'light', 'dark', 'template'];
     exactKeys(input, [...required, 'id'], required, 'Preset');
@@ -365,7 +398,7 @@
     }
   }
 
-  const api = Object.freeze({TOKENS, PALETTE_IDS, FONT_IDS, TEMPLATE_IDS, STORAGE_KEY, MAX_PRESETS, MAX_IMPORT_BYTES, normalizeHex, contrast, audit, suggestion, PRIMARY_FOLLOWERS, explicitRoles, applyPrimary, repairTheme, validatePreset, parseImport, loadLibrary, saveLibrary});
+  const api = Object.freeze({TOKENS, PALETTE_IDS, FONT_IDS, TEMPLATE_IDS, STORAGE_KEY, MAX_PRESETS, MAX_IMPORT_BYTES, normalizeHex, contrast, audit, suggestion, PRIMARY_FOLLOWERS, explicitRoles, applyPrimary, repairTheme, themeCss, validatePreset, parseImport, loadLibrary, saveLibrary});
   root.AtlasCore = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

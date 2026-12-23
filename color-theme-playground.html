@@ -1124,6 +1124,39 @@ const FONT_FILES=["Inter.ttf", "PlusJakartaSans.ttf", "Manrope.ttf", "SourceSeri
     return {theme, changes, warnings};
   }
 
+  // CSS custom properties for both modes. Dark applies when data-theme="dark" is set, or when the
+  // device prefers dark and the root element has no data-theme. fonts is {body, display, mono}.
+  function themeCss({name, sourceColors, light, dark, semantic, fonts}) {
+    const themes = {light, dark};
+    const declarations = (mode, indent) => [
+      `color-scheme: ${mode};`,
+      ...TOKENS.map(token => `--${token.replace(/[A-Z]/g, c => '-' + c.toLowerCase())}: ${themes[mode][token]};`),
+      ...Object.entries(semantic[mode]).flatMap(([status, pair]) => [`--${status}-fg: ${pair.fg};`, `--${status}-bg: ${pair.bg};`]),
+      `--font-body: ${fonts.body};`, `--font-heading: ${fonts.display};`, `--font-mono: ${fonts.mono};`
+    ].map(line => indent + line).join('\n');
+    return `/* Chromatic Atlas · ${name.replace(/\*\//g, '* /')}
+   Opaque sRGB theme tokens; validate rendered states.
+   Source palette: ${sourceColors.join(', ')}
+   Follows the device's light/dark setting. Set data-theme="light" or "dark" on <html> to choose.
+   Font binaries are bundled with the playground only.
+   Supply the named fonts or use the fallback stack in your app. */
+
+:root, [data-theme="light"] {
+${declarations('light', '  ')}
+}
+
+[data-theme="dark"] {
+${declarations('dark', '  ')}
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) {
+${declarations('dark', '    ')}
+  }
+}
+`;
+  }
+
   function validatePreset(input) {
     const required = ['version', 'name', 'basePaletteId', 'font', 'light', 'dark', 'template'];
     exactKeys(input, [...required, 'id'], required, 'Preset');
@@ -1192,7 +1225,7 @@ const FONT_FILES=["Inter.ttf", "PlusJakartaSans.ttf", "Manrope.ttf", "SourceSeri
     }
   }
 
-  const api = Object.freeze({TOKENS, PALETTE_IDS, FONT_IDS, TEMPLATE_IDS, STORAGE_KEY, MAX_PRESETS, MAX_IMPORT_BYTES, normalizeHex, contrast, audit, suggestion, PRIMARY_FOLLOWERS, explicitRoles, applyPrimary, repairTheme, validatePreset, parseImport, loadLibrary, saveLibrary});
+  const api = Object.freeze({TOKENS, PALETTE_IDS, FONT_IDS, TEMPLATE_IDS, STORAGE_KEY, MAX_PRESETS, MAX_IMPORT_BYTES, normalizeHex, contrast, audit, suggestion, PRIMARY_FOLLOWERS, explicitRoles, applyPrimary, repairTheme, themeCss, validatePreset, parseImport, loadLibrary, saveLibrary});
   root.AtlasCore = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);
@@ -1600,7 +1633,7 @@ function selectTab(tab,focus=false){
  $$('.tab-panel').forEach(p=>p.hidden=p.id!=='panel-'+tab);
 }
 function exportFonts(){const f=FONTS[state.font],clean=s=>s.replace(/"Atlas [^"]+", /g,'');return {name:f.name,body:clean(f.body),display:clean(f.display),mono:clean(f.mono||'ui-monospace, SFMono-Regular, Menlo, monospace')}}
-function cssExport(){const p=activeTheme(),font=exportFonts();return `/* Chromatic Atlas · ${p.name.replace(/\*\//g, "* /")}\n   Opaque sRGB theme tokens; validate rendered states.\n   Source palette: ${paletteColors(p).join(', ')}\n   Font binaries are bundled with the playground only.\n   Supply the named fonts or use the fallback stack in your app. */\n\n`+['light','dark'].map(m=>`${m==='light'?':root, ':''}[data-theme="${m}"] {\n${Object.entries(p[m]).filter(([k,v])=>normalizeHex(v)).map(([k,v])=>'  --'+k.replace(/[A-Z]/g,c=>'-'+c.toLowerCase())+': '+v+';').join('\n')}\n${Object.entries(DATA.semantic[m]).flatMap(([name,pair])=>['  --'+name+'-fg: '+pair.fg+';','  --'+name+'-bg: '+pair.bg+';']).join('\n')}\n  --font-body: ${font.body.replace(/"Atlas Inter", /g,'').replace(/"Atlas Manrope", /g,'').replace(/"Atlas Plex Sans", /g,'')};\n  --font-heading: ${font.display.replace(/"Atlas Inter", /g,'').replace(/"Atlas Manrope", /g,'').replace(/"Atlas Serif", /g,'').replace(/"Atlas Jakarta", /g,'').replace(/"Atlas Plex Sans", /g,'')};\n  --font-mono: ${font.mono};\n}\n`).join('\n')}
+function cssExport(){const p=activeTheme();return AtlasCore.themeCss({name:p.name,sourceColors:paletteColors(p),light:p.light,dark:p.dark,semantic:DATA.semantic,fonts:exportFonts()})}
 function renderFontGuide(){$('#font-guide-rows').innerHTML=Object.entries(FONTS).map(([id,f])=>`<div class="font-row"><div class="specimen" style='font-family:${f.display}'>${f.sample}</div><div><h4>${f.name}</h4><p>${f.note}</p></div><div><p>${f.role}</p><button type="button" data-font-try="${id}">Try this pairing →</button></div></div>`).join('');$$('[data-font-try]').forEach(b=>b.addEventListener('click',()=>{pushHistory();state.font=b.dataset.fontTry;$('#font-select').value=state.font;rememberDraft();renderPreview();selectTab('preview',true)}));$('#font-license-note').textContent=FONT_FILES.length?`Bundled fonts: ${FONT_FILES.join(', ')}. License notices follow. System UI uses fonts supplied by your operating system.`:'No fonts bundled; preview uses available local fonts and system fallbacks.'}
 
 // Drafts keep original palette values intact. Named presets are explicit snapshots.

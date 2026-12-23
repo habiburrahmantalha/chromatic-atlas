@@ -96,24 +96,52 @@ function auditTheme(input) {
   return {checked: pairs.length, passed: pairs.length - failures.length, failed: failures.length, failures, pairs};
 }
 
+// OKLab lightness, chroma and hue, so distances roughly match how different colors look.
+function perceived(hex) {
+  const [r, g, b] = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255).map(c => c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+  const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
+  const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
+  const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+  const a = 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s;
+  const bb = 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s;
+  return {lightness: 0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s, chroma: Math.hypot(a, bb), hue: Math.atan2(bb, a)};
+}
+
+// Hue counts most: source palettes are muted, so a vivid brand color rarely matches in chroma.
+// Near-gray colors have no meaningful hue and are compared by chroma and lightness only.
+function colorDistance(from, to) {
+  const gray = 0.02;
+  const hue = from.chroma < gray ? 0 : to.chroma < gray ? from.chroma : 2 * from.chroma * Math.abs(Math.sin((from.hue - to.hue) / 2));
+  const chroma = (from.chroma - to.chroma) * (from.chroma < gray ? 1 : 0.35);
+  return Math.hypot(hue, chroma, (from.lightness - to.lightness) * 0.15);
+}
+
+// Ranks palettes by their closest source color, and shows what fixing contrast would do to the brand color.
+function closestPalettes(color, limit = 3) {
+  const brand = core.normalizeHex(color);
+  if (!brand) throw new Error('color must be an opaque #RGB or #RRGGBB color.');
+  if (!Number.isInteger(limit) || limit < 1 || limit > DATA.palettes.length) throw new Error(`limit must be a whole number from 1 to ${DATA.palettes.length}.`);
+  const target = perceived(brand);
+  const ranked = DATA.palettes.map(source => {
+    const [match] = source.colors.map(hex => ({hex, distance: colorDistance(target, perceived(hex))})).sort((x, y) => x.distance - y.distance);
+    return {source, match};
+  }).sort((x, y) => x.match.distance - y.match.distance).slice(0, limit);
+  return {color: brand, palettes: ranked.map(({source, match}) => {
+    const {theme} = createTheme({palette: source.id, overrides: {light: {primary: brand}, dark: {primary: brand}}, fix: true});
+    const outcome = mode => ({primary: theme[mode].primary, exact: theme[mode].primary === brand});
+    return {id: source.id, name: source.name, mood: source.mood, use: source.use, closestColor: match.hex, distance: Math.round(match.distance * 1000) / 1000, light: outcome('light'), dark: outcome('dark')};
+  })};
+}
+
 // Same repair as the playground's "Fix all" button. keepPrimary never changes primary.
 function fixTheme(input, {keepPrimary = false} = {}) {
   const result = core.repairTheme(readTheme(input), {keepPrimary});
   return {...result, unresolved: auditTheme(result.theme).failures};
 }
 
-const kebab = token => token.replace(/[A-Z]/g, c => '-' + c.toLowerCase());
-
 function cssExport(theme) {
-  const source = palette(theme.basePaletteId);
-  const font = FONT_STACKS[theme.font];
-  const blocks = ['light', 'dark'].map(mode => {
-    const lines = core.TOKENS.map(token => `  --${kebab(token)}: ${theme[mode][token]};`);
-    for (const [name, pair] of Object.entries(DATA.semantic[mode])) lines.push(`  --${name}-fg: ${pair.fg};`, `  --${name}-bg: ${pair.bg};`);
-    lines.push(`  --font-body: ${font.body};`, `  --font-heading: ${font.display};`, `  --font-mono: ${font.mono};`);
-    return `${mode === 'light' ? ':root, ' : ''}[data-theme="${mode}"] {\n  color-scheme: ${mode};\n${lines.join('\n')}\n}\n`;
-  });
-  return `/* Chromatic Atlas · ${theme.name.replace(/\*\//g, '* /')}\n   Opaque sRGB theme tokens; validate rendered states.\n   Source palette: ${source.colors.join(', ')}\n   Supply the named fonts or use the fallback stack in your app. */\n\n${blocks.join('\n')}`;
+  const {light, dark, name, font} = theme;
+  return core.themeCss({name, light, dark, sourceColors: palette(theme.basePaletteId).colors, semantic: DATA.semantic, fonts: FONT_STACKS[font]});
 }
 
 function tokensExport(theme) {
@@ -140,4 +168,4 @@ function exportTheme(input, format = 'css') {
   throw new Error(`Unknown format "${format}". Use ${FORMATS.join(', ')}.`);
 }
 
-module.exports = {core, DATA, FONT_STACKS, ROLE_USES, FORMATS, listOptions, createTheme, readTheme, auditTheme, fixTheme, exportTheme};
+module.exports = {core, DATA, FONT_STACKS, ROLE_USES, FORMATS, listOptions, closestPalettes, createTheme, readTheme, auditTheme, fixTheme, exportTheme};

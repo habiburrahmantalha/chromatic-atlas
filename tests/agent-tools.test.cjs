@@ -84,13 +84,59 @@ test('CSS and token exports cover every role in both modes', () => {
   const css = engine.exportTheme(theme, 'css');
   assert.match(css, /:root, \[data-theme="light"\] \{/);
   assert.match(css, /\[data-theme="dark"\] \{/);
-  assert.equal((css.match(/--on-primary:/g) || []).length, 2);
+  assert.equal((css.match(/--on-primary:/g) || []).length, 3);
+  // The device-preference block must carry exactly the dark theme, and only without an explicit data-theme.
+  const declarations = pattern => pattern.exec(css)[1].split('\n').map(line => line.trim()).filter(Boolean);
+  const dark = declarations(/\n\[data-theme="dark"\] \{\n([^}]*)\}/);
+  assert.deepEqual(declarations(/@media \(prefers-color-scheme: dark\) \{\n  :root:not\(\[data-theme\]\) \{\n([^}]*)\}/), dark);
+  assert.ok(dark.includes('color-scheme: dark;') && dark.includes(`--canvas: ${theme.dark.canvas};`));
   assert.match(css, /--font-mono: "IBM Plex Mono"/);
   assert.doesNotMatch(css, /"Atlas /);
   const tokens = JSON.parse(engine.exportTheme(theme, 'tokens'));
   assert.equal(tokens.contrast.checked, 66);
   assert.equal(tokens.contrast.failed, 0);
   assert.throws(() => engine.exportTheme(theme, 'scss'), /Unknown format/);
+});
+
+test('Closest palettes match hue, report the outcome for each mode, and reject bad input', () => {
+  for (const palette of engine.DATA.palettes) for (const color of palette.colors) {
+    assert.ok(engine.closestPalettes(color, 12).palettes.filter(p => p.distance === 0).some(p => p.id === palette.id), color);
+  }
+  const first = color => engine.closestPalettes(color).palettes[0].id;
+  assert.deepEqual(['#1E3A8A', '#22C55E', '#7B1E3A', '#6F4E37', '#38BDF8'].map(first), ['slate', 'forest', 'berry', 'caramel', 'lagoon']);
+  const result = engine.closestPalettes('#ff6b00', 12);
+  assert.equal(result.color, '#FF6B00');
+  assert.equal(result.palettes.length, 12);
+  for (const p of result.palettes) {
+    const {theme} = engine.createTheme({palette: p.id, overrides: {light: {primary: '#FF6B00'}, dark: {primary: '#FF6B00'}}, fix: true});
+    for (const mode of ['light', 'dark']) assert.deepEqual(p[mode], {primary: theme[mode].primary, exact: theme[mode].primary === '#FF6B00'});
+  }
+  assert.throws(() => engine.closestPalettes('orange'), /opaque/);
+  for (const limit of [0, 13, 1.5, NaN]) assert.throws(() => engine.closestPalettes('#FF6B00', limit), /whole number/);
+});
+
+test('CLI JSON output carries the full result without mixing in other text', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-json-'));
+  const file = path.join(dir, 'p.json');
+  const request = ['create', '--palette', 'lagoon', '--set', 'light.primary=#FF6B00', '--fix', '--json'];
+  let result = runCli([...request, '--out', file]);
+  assert.equal(result.status, 0);
+  assert.equal(result.stderr, '');
+  const created = JSON.parse(result.stdout);
+  assert.deepEqual(created, JSON.parse(JSON.stringify(engine.createTheme({palette: 'lagoon', overrides: {light: {primary: '#FF6B00'}}, fix: true}))));
+  assert.equal(created.warnings.length, 1);
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), created.theme);
+  result = runCli([...request, '--keep-primary']);
+  assert.equal(result.status, 1);
+  assert.ok(JSON.parse(result.stdout).unresolved.length > 0);
+  result = runCli(['fix', file, '--json']);
+  assert.deepEqual(Object.keys(JSON.parse(result.stdout)), ['theme', 'changes', 'warnings', 'unresolved']);
+  result = runCli(['closest', '#2F5D50', '--limit', '2', '--json']);
+  assert.deepEqual(JSON.parse(result.stdout), engine.closestPalettes('#2F5D50', 2));
+  assert.match(runCli(['closest', '#2F5D50']).stdout, /forest .*\n.*light keeps #2F5D50/);
+  assert.equal(runCli(['closest']).status, 2);
+  assert.equal(runCli(['closest', '#2F5D50', '--limit', 'x']).status, 2);
+  fs.rmSync(dir, {recursive: true});
 });
 
 test('CLI creates, audits, fixes and exports through files and stdin', () => {
@@ -168,7 +214,7 @@ test('MCP server speaks JSON-RPC over stdio from any working directory', async (
   ]);
   assert.equal(replies.size, 8);
   assert.equal(replies.get(1).result.protocolVersion, '2025-06-18');
-  assert.deepEqual(replies.get(2).result.tools.map(t => t.name), ['list_options', 'create_theme', 'audit_theme', 'fix_theme', 'export_theme']);
+  assert.deepEqual(replies.get(2).result.tools.map(t => t.name), ['list_options', 'closest_palettes', 'create_theme', 'audit_theme', 'fix_theme', 'export_theme']);
   const created = replies.get(3).result;
   assert.equal(created.isError, undefined);
   assert.equal(created.structuredContent.unresolved.length, 0);
@@ -192,11 +238,15 @@ test('MCP server rejects arguments that do not match the tool schema', async () 
     ['create_theme', null, /must be object, not null/],
     ['export_theme', {theme, format: 'scss'}, /must be one of: css/],
     ['audit_theme', {theme: JSON.stringify(theme)}, /arguments\.theme must be object/],
-    ['list_options', {verbose: true}, /unknown field "verbose"/]
+    ['list_options', {verbose: true}, /unknown field "verbose"/],
+    ['closest_palettes', {}, /missing "color"/],
+    ['closest_palettes', {color: '#FF6B00', limit: 1.5}, /limit must be integer/],
+    ['closest_palettes', {color: 'orange'}, /opaque/]
   ];
   const replies = await mcpSession([...cases.map(([name, args], id) => ({id, method: 'tools/call', params: {name, arguments: args}})),
     {id: 'ok', method: 'tools/call', params: {name: 'create_theme', arguments: {palette: 'olive', overrides: {light: {primary: '#FFC107'}}, fix: true, keep_primary: true}}},
     {id: 'fix', method: 'tools/call', params: {name: 'fix_theme', arguments: {theme, keep_primary: true}}},
+    {id: 'near', method: 'tools/call', params: {name: 'closest_palettes', arguments: {color: '#2F5D50'}}},
     {id: 'none', method: 'tools/call', params: {name: 'list_options'}}]);
   cases.forEach(([name, , message], id) => {
     assert.equal(replies.get(id).result.isError, true, `${name} ${id}`);
@@ -205,5 +255,6 @@ test('MCP server rejects arguments that do not match the tool schema', async () 
   assert.equal(replies.get('ok').result.structuredContent.theme.light.primary, '#FFC107');
   assert.equal(replies.get('ok').result.structuredContent.warnings.length, 1);
   assert.equal(replies.get('fix').result.isError, undefined);
+  assert.equal(replies.get('near').result.structuredContent.palettes[0].id, 'forest');
   assert.equal(replies.get('none').result.isError, undefined);
 });

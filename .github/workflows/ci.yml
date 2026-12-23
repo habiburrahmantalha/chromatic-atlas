@@ -33,5 +33,5 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
-      - name: Committed playground matches src, and the hosted page is within its size budget
+      - name: Committed playground and manifest are current, and the hosted page is within its size budget
         run: python3 build-site.py --check

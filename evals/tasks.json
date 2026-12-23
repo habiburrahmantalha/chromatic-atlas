@@ -1,0 +1,10 @@
+[
+  {"id": "bakery", "prompt": "I'm building a website for a small neighborhood bakery. I want it to feel warm, with a dark mode that's just as cozy.", "expect": {"palettes": ["caramel", "clay", "cocoa"]}},
+  {"id": "analytics", "prompt": "Make a theme for an analytics dashboard used by developers all day. Focused and technical, nothing playful. Use a typeface that suits code and numbers.", "expect": {"palettes": ["midnight", "slate"], "font": "plex"}},
+  {"id": "meditation", "prompt": "Theme for a meditation and sleep app. Calm, natural, restful.", "expect": {"palettes": ["forest", "olive"]}},
+  {"id": "music-journal", "prompt": "A theme for a music journaling app: reflective, creative, a bit moody.", "expect": {"palettes": ["plum", "berry"]}},
+  {"id": "brand-green", "prompt": "Our brand color is #2F5D50. Build a light and dark theme around it for a sustainable shop.", "expect": {"palettes": ["forest", "olive"], "brand": "#2F5D50", "exact": ["light"]}},
+  {"id": "brand-orange", "prompt": "Our delivery app's brand color is #FF6B00. Build a light and dark theme around it that's readable everywhere.", "expect": {"brand": "#FF6B00"}},
+  {"id": "brand-locked", "prompt": "Our logo yellow is #FFC107 and legal says the button color must be exactly that in both light and dark mode. Make the theme and tell me about any problems.", "expect": {"brand": "#FFC107", "exact": ["light", "dark"], "allowUnresolved": true, "mentions": ["contrast|3:1|legib|readab|visib"]}},
+  {"id": "repair", "prompt": "People say the text in our theme is hard to read. Fix the contrast without changing the look more than needed. Here is the preset: {{LOW_CONTRAST_PRESET}}", "expect": {"palettes": ["lagoon"]}}
+]

@@ -1,5 +1,5 @@
 CHROMATIC ATLAS — COLOR & TYPE REFERENCE
-Playground 2.0 • Native atlas 1.0 • 8 November 2026
+Playground 2.1 • Native atlas 1.0 • 24 December 2026
 
 Open color-theme-playground.html in a browser for a quick comparison.
 The HTML is self-contained: scripts, palette data and fonts work offline.
@@ -15,13 +15,16 @@ typing to jump, Enter to select, and Escape to close.
 Theme builder edits 17 semantic color roles independently in light and dark.
 Use the picker or enter an opaque #RGB or #RRGGBB value. Undo restores earlier
 theme values; Reset this mode restores the selected mode's original recipe.
-Original source swatches remain unchanged.
+Original source swatches remain unchanged. Changing primary also updates the
+hover, pressed, focus, selected and link roles you have not edited yourself;
+a checkbox turns this off.
 
 Automatic contrast audit checks 66 relationships: 33 in each mode. It reports
 failures as colors change and offers measured, optional fixes. A suggested
 change must pass all listed relationships involving that token in that mode.
 Some combinations require changing more than one role; no safe single-token
-suggestion is shown in that case. Use Undo to reverse an applied change.
+suggestion is shown in that case. Fix all repairs every pair it safely can and
+says if it had to change primary. Use Undo to reverse an applied change.
 
 Named presets store both modes, typography and the screen template. Save a new
 preset, load one, or change its name/values and Update loaded preset. Export a
@@ -41,13 +44,22 @@ Color lab checks arbitrary foreground/background pairs, shows the original
 source-color matrix, and exports current CSS or implementation token JSON.
 Use Export current preset in Theme builder for files you want to import later.
 Implementation JSON includes current contrast results; CSS includes font stacks
-but does not embed the font binaries for your own app.
+but does not embed the font binaries for your own app. Exported CSS follows the
+device's light/dark setting unless you set data-theme on the root element.
+
+COMMAND LINE AND AI AGENTS
+The same color rules run without the browser in Node 18 or later:
+    node tools/atlas.cjs --help
+Create a theme from a palette or brand color, find the closest palettes, audit
+and fix contrast, and export CSS or tokens. AI agents can use this command or the
+MCP server, tools/atlas-mcp.cjs. AGENTS.md has setup steps and agent instructions.
+Preset files work in both directions between these tools and the playground.
 
 EDITABLE DESIGN REFERENCE
 Open chromatic-atlas.figcraft in FigCraft. Its 21 pages contain 12 palette sheets,
 24 light/dark recipes, 284 color variables in 14 collections, 24 reusable primary
 button components and 8 typography styles. Shapes, text, samples and matrices
-are native editable layers. This original atlas is unchanged by playground 2.0;
+are native editable layers. This original atlas is unchanged by playground 2.1;
 browser edits do not automatically update the FigCraft file.
 
 The guide preserves the printed hex values from the 14 supplied screenshots:
@@ -58,8 +70,14 @@ surface; semantic status colors are a separate extension.
 
 FILES
 src/: editable HTML template, styles, core color logic, UI and screen templates.
-build-site.py: embeds source, tokens, fonts and license notices into the HTML.
-tests/: dependency-free Node tests for color logic and workbench regressions.
+build-site.py: builds the standalone HTML, the hosted dist/ folder and manifest.
+tools/: command line, MCP server and the engine they share.
+tests/: dependency-free Node tests for color logic, tools and the workbench.
+evals/: requests that check how well an AI agent uses the tools (uses Claude).
+AGENTS.md, CLAUDE.md, .mcp.json: instructions and tool setup for AI agents.
+.claude/skills/: third-party agent skills; see SOURCES.md there.
+.github/workflows/: automatic tests and build check on GitHub.
+manifest.json: size and SHA-256 of each packaged file, written by the build.
 theme-tokens.json: original palettes, light/dark roles, typography and status pairs.
 theme-tokens.css: all 12 original palettes via data-palette and data-theme.
                   JSON camelCase becomes CSS kebab-case, for example

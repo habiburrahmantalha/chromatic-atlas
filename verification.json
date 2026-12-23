@@ -112,5 +112,21 @@
     "project": "MIT",
     "fonts": "SIL Open Font License 1.1",
     "embeddedInStandalone": true
+  },
+  "playground21": {
+    "date": "2026-12-24",
+    "browser": "Headless Chrome through the DevTools protocol; desktop, 390px and 320px viewports",
+    "passed": [
+      "axe-core 4.13.0: no WCAG A or AA violations on any of the five tabs, desktop and 390px; one best-practice note about page landmarks.",
+      "No horizontal overflow at 320px on any tab; no uncaught JavaScript errors.",
+      "Setting primary, then Fix all, matches the agent tools for 10 brand colors, 12 palettes and both modes (240 cases).",
+      "Playground and agent tools export identical CSS for all six typography choices.",
+      "Exported CSS picks the right mode in all 18 combinations of device setting, root data-theme and nested data-theme.",
+      "Hosted page on a simulated slow phone (1.6 Mbps, 150 ms latency, 4x CPU slowdown): first contentful paint about 0.3 s, down from 9.4 s with embedded fonts."
+    ],
+    "limitations": [
+      "The AI agent evals in evals/ have graded synthetic runs only; no run with a real model is recorded yet.",
+      "No screen-reader or cross-browser testing."
+    ]
   }
 }

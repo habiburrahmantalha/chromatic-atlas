@@ -2,7 +2,8 @@
 
 color-theme-playground.html embeds its fonts so the single file works offline.
 dist/ loads the same fonts as separate files, so text appears before they arrive.
-Run with --check to verify the committed playground and size budget without writing.
+manifest.json lists the size and hash of every packaged file.
+Run with --check to verify all of this and the size budget without writing.
 """
 import base64
 import gzip
@@ -59,20 +60,46 @@ def render(font_faces, offline_note):
     return output.encode('utf-8')
 
 
+# Everything in the package except manifest.json itself, third-party agent skills and generated dist/.
+PACKAGED_FOLDERS = ['.github', 'evals', 'font-licenses', 'fonts', 'previews', 'src', 'tests', 'tools']
+PACKAGED_FILES = [
+    '.gitattributes', '.gitignore', '.mcp.json', 'AGENTS.md', 'CLAUDE.md', 'DEPLOY.txt', 'LICENSE', 'README.md', 'START-HERE.txt',
+    'all-color-pairs.csv', 'build-site.py', 'chromatic-atlas.figcraft', 'color-theme-playground.html', 'contrast-audit.json',
+    'figcraft-variables.json', 'playground-audit.json', 'sources-and-guidance.json', 'theme-tokens.css', 'theme-tokens.json', 'verification.json',
+]
+
+
+def build_manifest(playground_bytes):
+    paths = PACKAGED_FILES + [
+        path.relative_to(root).as_posix() for folder in PACKAGED_FOLDERS for path in (root / folder).rglob('*')
+        if path.is_file() and path.name != '.DS_Store' and '__pycache__' not in path.parts
+    ]
+    files = []
+    for name in sorted(paths):
+        content = playground_bytes if name == playground.name else (root / name).read_bytes()
+        files.append({'path': name, 'bytes': len(content), 'sha256': hashlib.sha256(content).hexdigest()})
+    details = {'title': 'Chromatic Atlas', 'version': '2.1', 'nativeAtlasVersion': '1.0', 'files': files}
+    return (json.dumps(details, indent=2) + '\n').encode('utf-8')
+
+
+playground = root / 'color-theme-playground.html'
+manifest = root / 'manifest.json'
 standalone = render(embedded_faces, 'Works offline')
 hosted = render(linked_faces, 'Fonts load on demand')
-playground = root / 'color-theme-playground.html'
+manifest_bytes = build_manifest(standalone)
 hosted_size = len(gzip.compress(hosted, 9))
 if hosted_size > HOSTED_BUDGET:
     sys.exit(f'Hosted page is {hosted_size:,} bytes compressed; the budget is {HOSTED_BUDGET:,}.')
 if '--check' in sys.argv[1:]:
-    if not playground.exists() or playground.read_bytes() != standalone:
-        sys.exit('color-theme-playground.html is out of date. Run python3 build-site.py and commit the result.')
-    print(f'Playground is up to date; hosted page is {hosted_size:,} bytes compressed.')
+    for target, expected in [(playground, standalone), (manifest, manifest_bytes)]:
+        if not target.exists() or target.read_bytes() != expected:
+            sys.exit(f'{target.name} is out of date. Run python3 build-site.py and commit the result.')
+    print(f'Playground and manifest are up to date; hosted page is {hosted_size:,} bytes compressed.')
 else:
     dist = root / 'dist'
     (dist / 'fonts').mkdir(parents=True, exist_ok=True)
     playground.write_bytes(standalone)
+    manifest.write_bytes(manifest_bytes)
     (dist / 'index.html').write_bytes(hosted)
     for _, filename, _ in fonts:
         shutil.copyfile(root / 'fonts' / filename, dist / 'fonts' / filename)

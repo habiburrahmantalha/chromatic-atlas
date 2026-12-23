@@ -1,5 +1,5 @@
 CHROMATIC ATLAS — STATIC DEPLOYMENT
-Playground 2.0
+Playground 2.1
 
 The playground is a static site. It needs no application server, database,
 package install, environment variables or runtime API. Deployment to a production
@@ -23,13 +23,14 @@ upload the whole dist folder.
 CHECKS
 Run the dependency-free tests with a current Node.js installation:
     node --test tests/*.test.cjs
-Confirm the committed playground is current and the hosted page is within budget:
+Confirm the committed playground and manifest are current and the hosted page is within budget:
     python3 build-site.py --check
 GitHub Actions runs both on every push to main and on pull requests.
 
 Tests cover contrast math and thresholds, all 792 original live-audit
 relationships, safe suggestions, preset validation, imports and storage errors.
-Workbench regression checks cover exported audit results and preset associations.
+Workbench regression checks cover exported audit results, preset associations and
+identical results from the playground and the command-line and AI agent tools.
 See verification.json for the recorded checks and browser-validation scope.
 File-download completion must not be inferred from a successful build or from
 inspection of export content. Check downloads in the target browser as needed.
@@ -42,7 +43,8 @@ This development command is not a production server recommendation.
 SERVER SETTINGS
 Serve index.html as text/html with UTF-8 over HTTPS.
 Set dist as the public document root. The native design archive, source reference
-files and Git metadata are not required on the public web server.
+files, command-line and AI agent tools (tools/, evals/, .mcp.json, .claude/) and
+Git metadata are not required on the public web server.
 Enable gzip or Brotli compression for HTML and TTF files. The page is about 270 KB
 uncompressed and 60 KB with gzip; each font loads only when it is used.
 Let index.html revalidate instead of assigning an immutable cache lifetime. Font
