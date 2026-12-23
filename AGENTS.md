@@ -4,13 +4,14 @@ Chromatic Atlas generates accessible light and dark app color themes. You do not
 
 ## Making a theme for a user
 
-1. **Choose a palette.** Run `node tools/atlas.cjs options` (or the MCP tool `list_options`). Match the user's request to a palette's mood and use. If they give a brand color, start from the closest palette and override `primary` (and usually `focus`, `selected` and `link`) in each mode.
+1. **Choose a palette.** Run `node tools/atlas.cjs options` (or the MCP tool `list_options`). Match the user's request to a palette's mood and use. If they give a brand color, start from the closest palette and override `primary` in each mode. `hover`, `pressed`, `focus`, `selected`, `onSelected` and `link` are then derived from it. Set any of them yourself to override that, or pass `--no-derive` to change only `primary`.
 2. **Create it with fixes:**
    ```sh
    node tools/atlas.cjs create --palette lagoon --name "Acme" --font inter \
      --set light.primary=#2F5D50 --set dark.primary=#8FC7B5 --fix --out acme.preset.json
    ```
-3. **Confirm contrast:** `node tools/atlas.cjs audit acme.preset.json` must report `66/66`. If `--fix` reports unresolved pairs, no single-role change can pass them. Change the conflicting roles yourself (usually a fill and its `on…` label) and audit again.
+   `--fix` keeps the brand color when it can, adjusting the soft `subtle` fill or the button label first. If the color is too close to the main surfaces, it is changed and a warning says so; pass that on to the user. Add `--keep-primary` when the brand color must not change: failing pairs are then reported instead. The MCP equivalents are `derive`, `fix` and `keep_primary`.
+3. **Confirm contrast:** `node tools/atlas.cjs audit acme.preset.json` must report `66/66`. If `--fix` reports unresolved pairs, it found no safe automatic change. Change the conflicting roles yourself (usually a fill and its `on…` label) and audit again.
 4. **Export what the app needs:**
    - `node tools/atlas.cjs export acme.preset.json --format css --out theme.css` writes CSS custom properties. Light mode is on `:root` and `[data-theme="light"]`, dark mode on `[data-theme="dark"]`.
    - `--format tokens` writes a design-token JSON with the full audit.

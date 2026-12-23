@@ -34,7 +34,7 @@ const TOOLS = [
   {
     name: 'create_theme',
     title: 'Create a theme',
-    description: 'Creates a light + dark theme preset from a source palette, optionally overriding individual roles (for example a brand primary color). With fix=true, failing contrast pairs are repaired with the smallest measured color change. Returns the preset, the fixes applied, and any contrast failures left.',
+    description: 'Creates a light + dark theme preset from a source palette, optionally overriding individual roles (for example a brand primary color). Overriding primary also derives hover, pressed, focus, selected, onSelected and link from it in that mode, except roles you override too. With fix=true, failing contrast pairs are repaired, changing primary only when it cannot be seen against the surfaces. Returns the preset, derived roles, fixes, warnings to pass on to the user, and any contrast failures left.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -43,13 +43,15 @@ const TOOLS = [
         font: {type: 'string', enum: [...core.FONT_IDS], default: 'inter'},
         template: {type: 'string', enum: [...core.TEMPLATE_IDS], default: 'dashboard'},
         overrides: {type: 'object', description: 'Role colors to replace, e.g. {"light": {"primary": "#2F5D50"}, "dark": {"primary": "#8FC7B5"}}', properties: {light: modeColors, dark: modeColors}, additionalProperties: false},
-        fix: {type: 'boolean', default: false, description: 'Repair failing contrast pairs automatically'}
+        derive: {type: 'boolean', default: true, description: 'Derive the roles related to an overridden primary'},
+        fix: {type: 'boolean', default: false, description: 'Repair failing contrast pairs automatically'},
+        keep_primary: {type: 'boolean', default: false, description: 'With fix=true, never change primary; pairs it cannot pass are returned as unresolved'}
       },
       required: ['palette'],
       additionalProperties: false
     },
     annotations: {readOnlyHint: true},
-    run: args => engine.createTheme(args)
+    run: ({keep_primary, ...args}) => engine.createTheme({...args, keepPrimary: keep_primary})
   },
   {
     name: 'audit_theme',
@@ -66,10 +68,10 @@ const TOOLS = [
   {
     name: 'fix_theme',
     title: 'Fix theme contrast',
-    description: 'Repairs failing contrast pairs one role at a time, moving each color the shortest distance toward black or white that makes every pair involving that role pass. Returns the fixed preset, the changes, and failures that need a manual change to more than one role.',
-    inputSchema: {type: 'object', properties: {theme: presetSchema}, required: ['theme'], additionalProperties: false},
+    description: 'Repairs failing contrast pairs by moving colors the shortest distance toward black or white that passes. Changes primary only when it cannot be seen against the surfaces, and never with keep_primary=true. Returns the fixed preset, the changes, warnings to pass on to the user, and failures that need a manual change.',
+    inputSchema: {type: 'object', properties: {theme: presetSchema, keep_primary: {type: 'boolean', default: false, description: 'Never change primary'}}, required: ['theme'], additionalProperties: false},
     annotations: {readOnlyHint: true},
-    run: ({theme}) => engine.fixTheme(theme)
+    run: ({theme, keep_primary}) => engine.fixTheme(theme, {keepPrimary: keep_primary})
   },
   {
     name: 'export_theme',
@@ -83,11 +85,27 @@ const TOOLS = [
 ];
 const TOOL_MAP = new Map(TOOLS.map(tool => [tool.name, tool]));
 
+// Checks arguments against the subset of JSON Schema the tool definitions above use.
+function validate(value, schema, label) {
+  const actual = Array.isArray(value) ? 'array' : value === null ? 'null' : Number.isInteger(value) ? 'integer' : typeof value;
+  if (schema.type && actual !== schema.type) throw new Error(`${label} must be ${schema.type}, not ${actual}.`);
+  if (schema.enum && !schema.enum.includes(value)) throw new Error(`${label} must be one of: ${schema.enum.join(', ')}.`);
+  if ('const' in schema && value !== schema.const) throw new Error(`${label} must be ${schema.const}.`);
+  if (schema.type !== 'object') return;
+  for (const key of schema.required || []) if (!Object.hasOwn(value, key)) throw new Error(`${label} is missing "${key}".`);
+  for (const [key, item] of Object.entries(value)) {
+    if (Object.hasOwn(schema.properties, key)) validate(item, schema.properties[key], `${label}.${key}`);
+    else if (schema.additionalProperties === false) throw new Error(`${label} has an unknown field "${key}". Allowed: ${Object.keys(schema.properties).join(', ') || 'none'}.`);
+  }
+}
+
 function callTool(params) {
   const tool = TOOL_MAP.get(params && params.name);
   if (!tool) return {error: {code: -32602, message: `Unknown tool: ${params && params.name}`}};
   try {
-    const value = tool.run(params.arguments || {});
+    const args = params.arguments === undefined ? {} : params.arguments;
+    validate(args, tool.inputSchema, 'arguments');
+    const value = tool.run(args);
     if (tool.text) return {result: {content: [{type: 'text', text: value}]}};
     return {result: {content: [{type: 'text', text: JSON.stringify(value, null, 2)}], structuredContent: value}};
   } catch (error) {

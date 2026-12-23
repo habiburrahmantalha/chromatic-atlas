@@ -9,26 +9,46 @@ const USAGE = `Chromatic Atlas CLI
 Usage:
   node tools/atlas.cjs options [--json]
   node tools/atlas.cjs create --palette <id> [--name <text>] [--font <id>] [--template <id>]
-                              [--set light.primary=#123456 ...] [--fix] [--out <file>]
+                              [--set light.primary=#123456 ...] [--no-derive]
+                              [--fix [--keep-primary]] [--out <file>]
   node tools/atlas.cjs audit <preset.json|-> [--json]
-  node tools/atlas.cjs fix <preset.json|-> [--out <file>]
+  node tools/atlas.cjs fix <preset.json|-> [--keep-primary] [--out <file>]
   node tools/atlas.cjs export <preset.json|-> [--format css|tokens|preset] [--out <file>]
 
 A preset file is the JSON the playground exports. Use "-" to read it from stdin.
+Setting primary also derives hover, pressed, focus, selected, onSelected and link in that mode,
+unless you set them yourself or pass --no-derive. --keep-primary never changes primary while fixing.
 "audit" exits with status 1 when any contrast pair fails; "create --fix" and "fix" exit 1
 when a failure has no safe automatic fix.`;
 
+const FLAGS = ['json', 'fix', 'no-derive', 'keep-primary', 'help'];
+// Options each command accepts, and how many arguments follow the command name.
+const COMMANDS = {
+  options: {options: ['json'], files: 0},
+  create: {options: ['palette', 'name', 'font', 'template', 'set', 'no-derive', 'fix', 'keep-primary', 'out'], files: 0},
+  audit: {options: ['json'], files: 1},
+  fix: {options: ['keep-primary', 'out'], files: 1},
+  export: {options: ['format', 'out'], files: 1}
+};
+
 function parseArgs(argv) {
-  const args = {_: [], set: []};
-  for (let i = 0; i < argv.length; i++) {
+  const command = argv[0];
+  if (!command || command === 'help' || argv.includes('--help')) return {help: true};
+  const spec = Object.hasOwn(COMMANDS, command) ? COMMANDS[command] : null;
+  if (!spec) throw new Error(`Unknown command "${command}". Run with --help.`);
+  const args = {command, files: [], set: []};
+  for (let i = 1; i < argv.length; i++) {
     const arg = argv[i];
-    if (!arg.startsWith('--') || arg === '-') { args._.push(arg); continue; }
-    const key = arg.slice(2);
-    if (key === 'json' || key === 'fix' || key === 'help') { args[key] = true; continue; }
+    if (!arg.startsWith('-') || arg === '-') { args.files.push(arg); continue; }
+    const key = arg.replace(/^--/, '');
+    if (!spec.options.includes(key)) throw new Error(`Unknown option "${arg}" for ${command}. Options: ${spec.options.map(o => '--' + o).join(', ')}.`);
+    if (key !== 'set' && Object.hasOwn(args, key)) throw new Error(`--${key} was given more than once.`);
+    if (FLAGS.includes(key)) { args[key] = true; continue; }
     const value = argv[++i];
-    if (value === undefined) throw new Error(`--${key} needs a value.`);
+    if (value === undefined || value.startsWith('--')) throw new Error(`--${key} needs a value.`);
     if (key === 'set') args.set.push(value); else args[key] = value;
   }
+  if (args.files.length > spec.files) throw new Error(`Unexpected argument "${args.files[spec.files]}" for ${command}.`);
   return args;
 }
 
@@ -53,6 +73,7 @@ function write(text, out) {
 }
 
 function reportFix(result) {
+  for (const w of result.warnings) process.stderr.write(`Warning: ${w}\n`);
   for (const c of result.changes) process.stderr.write(`Fixed ${c.mode}.${c.token}: ${c.from} → ${c.to} (${c.fixed}, ${c.ratio}:1)\n`);
   for (const f of result.unresolved) process.stderr.write(`Unresolved ${f.mode}: ${f.label} ${f.ratio}:1 < ${f.threshold}:1\n`);
   return result.unresolved.length ? 1 : 0;
@@ -60,8 +81,8 @@ function reportFix(result) {
 
 function main(argv) {
   const args = parseArgs(argv);
-  const command = args._[0];
-  if (!command || args.help || command === 'help') { process.stdout.write(USAGE + '\n'); return 0; }
+  const {command} = args;
+  if (args.help) { process.stdout.write(USAGE + '\n'); return 0; }
 
   if (command === 'options') {
     const options = engine.listOptions();
@@ -78,15 +99,17 @@ function main(argv) {
   }
 
   if (command === 'create') {
-    const result = engine.createTheme({palette: args.palette, name: args.name, font: args.font, template: args.template, overrides: overridesFrom(args.set), fix: !!args.fix});
+    if (!args.palette) throw new Error('create needs --palette <id>. Run "options" to list them.');
+    const result = engine.createTheme({palette: args.palette, name: args.name, font: args.font, template: args.template, overrides: overridesFrom(args.set), derive: !args['no-derive'], fix: !!args.fix, keepPrimary: !!args['keep-primary']});
     write(engine.exportTheme(result.theme, 'preset'), args.out);
+    for (const d of result.derived) process.stderr.write(`Derived ${d.mode}.${d.token}: ${d.from} → ${d.to}\n`);
     if (args.fix) return reportFix(result);
     if (result.unresolved.length) process.stderr.write(`${result.unresolved.length} contrast pair(s) fail; run "audit" for details or add --fix.\n`);
     return 0;
   }
 
   if (command === 'audit') {
-    const report = engine.auditTheme(readInput(args._[1]));
+    const report = engine.auditTheme(readInput(args.files[0]));
     if (args.json) process.stdout.write(JSON.stringify(report, null, 2) + '\n');
     else {
       process.stdout.write(`${report.passed}/${report.checked} contrast pairs pass.\n`);
@@ -96,17 +119,15 @@ function main(argv) {
   }
 
   if (command === 'fix') {
-    const result = engine.fixTheme(readInput(args._[1]));
+    const result = engine.fixTheme(readInput(args.files[0]), {keepPrimary: !!args['keep-primary']});
     write(engine.exportTheme(result.theme, 'preset'), args.out);
     return reportFix(result);
   }
 
   if (command === 'export') {
-    write(engine.exportTheme(readInput(args._[1]), args.format || 'css'), args.out);
+    write(engine.exportTheme(readInput(args.files[0]), args.format || 'css'), args.out);
     return 0;
   }
-
-  throw new Error(`Unknown command "${command}". Run with --help.`);
 }
 
 try { process.exitCode = main(process.argv.slice(2)); }

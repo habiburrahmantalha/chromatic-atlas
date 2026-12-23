@@ -20,15 +20,53 @@ test('Every source palette creates a fully passing preset the playground accepts
   }
 });
 
-test('A low-contrast brand override is repaired without touching other roles', () => {
-  const before = engine.createTheme({palette: 'lagoon', overrides: {light: {primary: '#8FD3E0'}}});
-  assert.ok(before.unresolved.length > 0);
-  const {theme, changes, unresolved} = engine.createTheme({palette: 'lagoon', overrides: {light: {primary: '#8FD3E0'}}, fix: true});
-  assert.equal(unresolved.length, 0);
-  assert.deepEqual(changes.map(c => c.mode + '.' + c.token), ['light.primary']);
+const BRANDS = ['#FF6B00', '#E53935', '#FFC107', '#22C55E', '#2563EB', '#7C3AED', '#EC4899', '#14B8A6', '#111111', '#38BDF8'];
+const FOLLOWERS = ['hover', 'pressed', 'focus', 'selected', 'onSelected', 'link'];
+
+test('Overriding primary derives its related roles and leaves explicit roles and the other mode alone', () => {
   const original = engine.createTheme({palette: 'lagoon'}).theme;
-  for (const token of engine.core.TOKENS) if (token !== 'primary') assert.equal(theme.light[token], original.light[token], token);
-  assert.deepEqual(theme.dark, original.dark);
+  const {theme, derived} = engine.createTheme({palette: 'lagoon', overrides: {dark: {primary: '#FF6B00', link: '#FFFFFF'}}});
+  assert.equal(theme.dark.primary, '#FF6B00');
+  assert.equal(theme.dark.link, '#FFFFFF');
+  assert.equal(theme.dark.selected, '#FF6B00');
+  assert.deepEqual(theme.light, original.light);
+  assert.ok(derived.every(d => d.mode === 'dark' && FOLLOWERS.includes(d.token) && d.token !== 'link'));
+  for (const token of ['hover', 'pressed']) {
+    const [r, g, b] = [1, 3, 5].map(i => parseInt(theme.dark[token].slice(i, i + 2), 16));
+    assert.ok(r > g && g > b, `${token} ${theme.dark[token]} should still be orange`);
+  }
+  const plain = engine.createTheme({palette: 'lagoon', overrides: {dark: {primary: '#FF6B00'}}, derive: false});
+  assert.deepEqual(plain.theme.dark, {...original.dark, primary: '#FF6B00'});
+  assert.deepEqual(plain.derived, []);
+});
+
+test('Fixing brand colors passes everywhere, keeps the color when only the soft fill conflicts, and warns otherwise', () => {
+  for (const primary of BRANDS) for (const palette of engine.core.PALETTE_IDS) for (const mode of ['light', 'dark']) {
+    const label = `${primary} ${palette} ${mode}`;
+    const source = engine.DATA.palettes.find(p => p.id === palette)[mode];
+    const request = {palette, overrides: {[mode]: {primary}}, fix: true};
+    const {theme, warnings, unresolved} = engine.createTheme(request);
+    assert.equal(unresolved.length, 0, label);
+    // Hover and pressed may share a shade when only one fits, but both must differ from primary.
+    assert.ok(![theme[mode].hover, theme[mode].pressed].includes(theme[mode].primary), label);
+    const visible = ['canvas', 'surface', 'raised'].every(s => engine.core.contrast(primary, source[s]) >= 3);
+    assert.equal(theme[mode].primary === primary, visible, label);
+    assert.equal(warnings.length, visible ? 0 : 1, label);
+    const kept = engine.createTheme({...request, keepPrimary: true});
+    assert.equal(kept.theme[mode].primary, primary, label);
+    assert.equal(kept.unresolved.length > 0, !visible, label);
+    assert.equal(kept.warnings.length, visible ? 0 : 1, label);
+  }
+});
+
+test('Fixing an existing preset can also keep primary', () => {
+  const {theme} = engine.createTheme({palette: 'lagoon', overrides: {light: {primary: '#8FD3E0'}}});
+  assert.notEqual(engine.fixTheme(theme).theme.light.primary, '#8FD3E0');
+  const kept = engine.fixTheme(theme, {keepPrimary: true});
+  assert.equal(kept.theme.light.primary, '#8FD3E0');
+  assert.match(kept.warnings[0], /light\.primary stays #8FD3E0/);
+  const passing = engine.createTheme({palette: 'olive'}).theme;
+  assert.deepEqual(engine.fixTheme(passing), {theme: passing, changes: [], warnings: [], unresolved: []});
 });
 
 test('Invalid inputs fail with clear messages', () => {
@@ -36,6 +74,8 @@ test('Invalid inputs fail with clear messages', () => {
   assert.throws(() => engine.createTheme({palette: 'olive', overrides: {light: {brand: '#000'}}}), /Unknown role/);
   assert.throws(() => engine.createTheme({palette: 'olive', overrides: {light: {primary: 'red'}}}), /opaque/);
   assert.throws(() => engine.createTheme({palette: 'olive', overrides: {dim: {}}}), /Unknown mode/);
+  assert.throws(() => engine.createTheme({palette: 'olive', name: ''}), /name/);
+  assert.throws(() => engine.createTheme({palette: 'olive', keepPrimary: true}), /turn fix on/);
   assert.throws(() => engine.readTheme('{"version":1,"presets":[]}'), /Expected one preset/);
 });
 
@@ -70,6 +110,32 @@ test('CLI creates, audits, fixes and exports through files and stdin', () => {
   assert.equal(runCli(['create', '--palette', 'nope']).status, 2);
   assert.equal(runCli(['create', '--palette', 'olive', '--set', 'primary=#000']).status, 2);
   fs.rmSync(dir, {recursive: true});
+});
+
+test('CLI rejects unknown options, missing values, repeats and extra arguments', () => {
+  const create = ['create', '--palette', 'olive'];
+  for (const [args, message] of [
+    [[...create, '--colour', 'red'], /Unknown option "--colour"/],
+    [[...create, '--fixx'], /Unknown option "--fixx"/],
+    [[...create, '-x'], /Unknown option "-x"/],
+    [[...create, '--name', '--fix'], /--name needs a value/],
+    [[...create, '--palette', 'rose'], /more than once/],
+    [[...create, 'extra'], /Unexpected argument "extra"/],
+    [[...create, '--keep-primary'], /turn fix on/],
+    [['create'], /needs --palette/],
+    [['audit', 'a.json', '--fix'], /Unknown option "--fix" for audit/],
+    [['toString'], /Unknown command/]
+  ]) {
+    const result = runCli(args);
+    assert.equal(result.status, 2, args.join(' '));
+    assert.equal(result.stdout, '');
+    assert.match(result.stderr, message);
+  }
+  const kept = runCli([...create, '--set', 'light.primary=#FFC107', '--fix', '--keep-primary']);
+  assert.equal(kept.status, 1);
+  assert.equal(JSON.parse(kept.stdout).light.primary, '#FFC107');
+  assert.match(kept.stderr, /Warning: light\.primary stays #FFC107/);
+  assert.equal(runCli(['--help']).status, 0);
 });
 
 function mcpSession(messages) {
@@ -112,4 +178,32 @@ test('MCP server speaks JSON-RPC over stdio from any working directory', async (
   assert.equal(replies.get(6).error.code, -32602);
   assert.equal(replies.get(7).error.code, -32601);
   assert.equal(replies.get(null).error.code, -32700);
+});
+
+test('MCP server rejects arguments that do not match the tool schema', async () => {
+  const theme = engine.createTheme({palette: 'olive'}).theme;
+  const cases = [
+    ['create_theme', {palette: 'olive', fix: 'no'}, /arguments\.fix must be boolean/],
+    ['create_theme', {palette: 'olive', colour: 'red'}, /unknown field "colour"/],
+    ['create_theme', {palette: 'olive', overrides: {light: {brand: '#000'}}}, /unknown field "brand"/],
+    ['create_theme', {palette: 'olive', overrides: null}, /must be object, not null/],
+    ['create_theme', {}, /missing "palette"/],
+    ['create_theme', [], /must be object, not array/],
+    ['create_theme', null, /must be object, not null/],
+    ['export_theme', {theme, format: 'scss'}, /must be one of: css/],
+    ['audit_theme', {theme: JSON.stringify(theme)}, /arguments\.theme must be object/],
+    ['list_options', {verbose: true}, /unknown field "verbose"/]
+  ];
+  const replies = await mcpSession([...cases.map(([name, args], id) => ({id, method: 'tools/call', params: {name, arguments: args}})),
+    {id: 'ok', method: 'tools/call', params: {name: 'create_theme', arguments: {palette: 'olive', overrides: {light: {primary: '#FFC107'}}, fix: true, keep_primary: true}}},
+    {id: 'fix', method: 'tools/call', params: {name: 'fix_theme', arguments: {theme, keep_primary: true}}},
+    {id: 'none', method: 'tools/call', params: {name: 'list_options'}}]);
+  cases.forEach(([name, , message], id) => {
+    assert.equal(replies.get(id).result.isError, true, `${name} ${id}`);
+    assert.match(replies.get(id).result.content[0].text, message);
+  });
+  assert.equal(replies.get('ok').result.structuredContent.theme.light.primary, '#FFC107');
+  assert.equal(replies.get('ok').result.structuredContent.warnings.length, 1);
+  assert.equal(replies.get('fix').result.isError, undefined);
+  assert.equal(replies.get('none').result.isError, undefined);
 });
