@@ -15,13 +15,17 @@ Build dependency: Python 3 standard library only.
 
 The build combines src/index.html, styles and JavaScript modules with
 theme-tokens.json, fonts/ and font-licenses/. It writes both the standalone
-color-theme-playground.html and dist/index.html. Edit src/ and rebuild rather
+color-theme-playground.html, which embeds its fonts, and dist/, which loads them
+from dist/fonts/ so text appears before they arrive. Edit src/ and rebuild rather
 than editing generated HTML. If the host has no build step, build locally and
-upload dist/index.html.
+upload the whole dist folder.
 
 CHECKS
 Run the dependency-free tests with a current Node.js installation:
     node --test tests/*.test.cjs
+Confirm the committed playground is current and the hosted page is within budget:
+    python3 build-site.py --check
+GitHub Actions runs both on every push to main and on pull requests.
 
 Tests cover contrast math and thresholds, all 792 original live-audit
 relationships, safe suggestions, preset validation, imports and storage errors.
@@ -39,12 +43,14 @@ SERVER SETTINGS
 Serve index.html as text/html with UTF-8 over HTTPS.
 Set dist as the public document root. The native design archive, source reference
 files and Git metadata are not required on the public web server.
-Enable gzip or Brotli compression for the roughly 4.4 MB uncompressed HTML.
-Let index.html revalidate instead of assigning an immutable cache lifetime.
+Enable gzip or Brotli compression for HTML and TTF files. The page is about 270 KB
+uncompressed and 60 KB with gzip; each font loads only when it is used.
+Let index.html revalidate instead of assigning an immutable cache lifetime. Font
+URLs carry a content version, so fonts/ can be cached for a long time.
 No SPA rewrite rules or server routes are needed.
 If adding a Content Security Policy, account for inline scripts/styles, dynamic
-style attributes and embedded data: fonts. A policy that blocks these features
-will break this self-contained build.
+style attributes and same-origin fonts (data: fonts for the standalone file).
+A policy that blocks these features will break the page.
 
 PERSISTENCE AND BEHAVIOR
 Working theme drafts, font/template choices and named presets use localStorage.
@@ -65,7 +71,8 @@ are demo state and reset on reload. Invitation controls send no messages and
 shopping controls process no payments. There is no sign-in, account system,
 collaboration, analytics or backend.
 
-Fonts, code, palette data and license notices are embedded for offline use.
+The standalone file embeds fonts, code, palette data and license notices for
+offline use. The hosted page loads its fonts from the same server.
 External source links open documentation only when clicked. Clipboard permissions
 vary by browser; copying has a fallback. Exports use browser-managed Blob downloads.
 Custom browser themes do not automatically change the native FigCraft archive.

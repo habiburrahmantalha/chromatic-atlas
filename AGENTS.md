@@ -1,6 +1,6 @@
 # Chromatic Atlas — instructions for AI agents
 
-Chromatic Atlas generates accessible light and dark app color themes. You do not need the browser UI: use the CLI or the MCP server below. Both use the same engine as the playground (`src/theme-core.js`), so results match what a person sees there.
+Chromatic Atlas generates accessible light and dark app color themes. You do not need the browser UI: use the CLI or the MCP server below. Both use the same engine as the playground (`src/theme-core.js`), so results match what a person sees there: setting `primary` updates its related roles in both, and the playground's **Fix all** button does the same as `--fix`.
 
 ## Making a theme for a user
 
@@ -42,5 +42,6 @@ Chromatic Atlas generates accessible light and dark app color themes. You do not
 ## Working on this repo
 
 - Requires Node 18 or later. There is no package install.
-- Edit `src/`, then run `python3 build-site.py`. Run `node --test tests/*.test.cjs` before finishing.
-- `tools/atlas-engine.cjs` holds the headless logic. Keep the CLI and MCP server as thin wrappers around it. Its font stacks mirror `exportFonts` in `src/app.js`; update both together.
+- Edit `src/`, then run `python3 build-site.py`. Run `node --test tests/*.test.cjs` and `python3 build-site.py --check` before finishing; GitHub Actions runs both.
+- Palette and contrast rules, including brand-color derivation and repair, belong in `src/theme-core.js` so the playground and tools cannot drift apart.
+- `tools/atlas-engine.cjs` holds what only the tools need: presets from a palette and exports. Keep the CLI and MCP server as thin wrappers around it. Its font stacks mirror `exportFonts` in `src/app.js`; update both together.

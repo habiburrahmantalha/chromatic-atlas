@@ -122,6 +122,181 @@
     return best;
   }
 
+  const FILL_SURFACES = [...SURFACES, 'subtle'];
+  const round = ratio => Math.round(ratio * 100) / 100;
+  const mix = (hex, end, amount) => '#' + channels(hex).map(c => Math.round(c + (end - c) * amount).toString(16).padStart(2, '0')).join('').toUpperCase();
+  const reaches = (color, colors, tokens, threshold) => tokens.every(token => contrast(color, colors[token]) >= threshold);
+
+  // Closest color on the paths toward black and white that satisfies accept, or null.
+  function nearest(hex, accept) {
+    const start = channels(hex);
+    let best = null, bestDistance = Infinity;
+    for (const end of [0, 255]) {
+      for (let step = 0; step <= 255; step++) {
+        const candidate = mix(hex, end, step / 255);
+        const distance = channels(candidate).reduce((sum, c, i) => sum + (c - start[i]) ** 2, 0);
+        if (distance < bestDistance && accept(candidate)) { best = candidate; bestDistance = distance; }
+      }
+    }
+    return best;
+  }
+
+  // Black or white always reaches 4.5:1 on an opaque fill, so a label can always be found for one fill.
+  const labelCandidates = colors => [colors.onPrimary, colors.canvas, colors.text, colors.surface, '#FFFFFF', '#000000'];
+  const labelFor = (colors, fills) => labelCandidates(colors).find(label => fills.every(fill => contrast(label, fill) >= 4.5));
+
+  // Black or white, whichever is further from the label: hover and pressed move that way.
+  const awayFrom = label => contrast(label, '#000000') > contrast(label, '#FFFFFF') ? 0 : 255;
+
+  // A label for primary that also leaves room for a visible hover shade.
+  const roomyLabel = (colors, primary) => labelCandidates(colors).find(label =>
+    contrast(label, primary) >= 4.5 && reaches(mix(primary, awayFrom(label), 0.12), colors, FILL_SURFACES, 3));
+
+  // A visibly different shade of primary for hover/pressed, preferably moving away from the label color.
+  function shade(colors, amount, avoid = []) {
+    const {primary, onPrimary} = colors;
+    const away = awayFrom(onPrimary);
+    let best = null, bestCost = Infinity;
+    for (const end of [0, 255]) {
+      for (let step = 2; step <= 50; step++) {
+        const candidate = mix(primary, end, step / 100);
+        const cost = Math.abs(step / 100 - amount) + (end === away ? 0 : 0.15);
+        if (cost >= bestCost || avoid.includes(candidate) || contrast(candidate, primary) < 1.08) continue;
+        if (contrast(onPrimary, candidate) < 4.5 || !reaches(candidate, colors, FILL_SURFACES, 3)) continue;
+        best = candidate; bestCost = cost;
+      }
+    }
+    if (best) return best;
+    // With room for only one shade, hover and pressed share it so both still differ from primary.
+    const passes = color => contrast(onPrimary, color) >= 4.5 && reaches(color, colors, FILL_SURFACES, 3);
+    return avoid.find(color => color !== primary && passes(color)) || (passes(primary) ? primary : mix(primary, away, amount));
+  }
+
+  const shadeFails = (colors, token) => contrast(colors.onPrimary, colors[token]) < 4.5 || !reaches(colors[token], colors, FILL_SURFACES, 3);
+
+  // Roles that follow primary unless they are set explicitly.
+  const PRIMARY_FOLLOWERS = Object.freeze(['hover', 'pressed', 'focus', 'link', 'selected', 'onSelected']);
+
+  // Updates the followers in colors to match its primary. Roles in explicit are left alone.
+  function deriveFromPrimary(colors, explicit) {
+    const before = {...colors};
+    const open = token => !explicit.has(token);
+    if (open('hover')) colors.hover = shade(colors, 0.12, [colors.pressed].filter(() => !open('pressed')));
+    if (open('pressed')) colors.pressed = shade(colors, 0.24, [colors.hover]);
+    if (open('focus')) colors.focus = nearest(colors.primary, c => reaches(c, colors, FILL_SURFACES, 3)) || colors.focus;
+    if (open('link')) colors.link = nearest(colors.primary, c => reaches(c, colors, SURFACES, 4.5)) || colors.link;
+    if (open('selected') && open('onSelected')) {
+      colors.selected = colors.primary;
+      colors.onSelected = labelFor(colors, [colors.primary]);
+    } else if (open('selected') && contrast(colors.onSelected, colors.primary) >= 4.5) colors.selected = colors.primary;
+    return TOKENS.filter(token => colors[token] !== before[token]).map(token => ({token, from: before[token], to: colors[token]}));
+  }
+
+  // Makes primary usable while changing it last: soft fill first, then primary itself, then its label.
+  function settlePrimary(mode, colors, {keepPrimary, explicit, derived}) {
+    const changes = [], warnings = [];
+    const set = (token, to, fixed, ratio) => {
+      changes.push({mode, token, from: colors[token], to, fixed, ratio: round(ratio)});
+      colors[token] = to;
+    };
+    const failing = () => FILL_SURFACES.filter(token => contrast(colors.primary, colors[token]) < 3);
+
+    if (failing().join() === 'subtle' && !explicit.has('subtle')) {
+      // Roles about to be derived will adapt to the new fill; every other role must still pass on it.
+      const others = ['focus', 'hover', 'pressed'].filter(token => !derived.has(token) && contrast(colors[token], colors.subtle) >= 3);
+      const separation = Math.min(1.15, contrast(colors.subtle, colors.surface));
+      const subtle = nearest(colors.subtle, c => contrast(colors.primary, c) >= 3 && contrast(colors.onSubtle, c) >= 4.5 &&
+        contrast(c, colors.surface) >= separation && others.every(token => contrast(colors[token], c) >= 3));
+      if (subtle) set('subtle', subtle, 'Button primary against contextual fill', contrast(colors.primary, subtle));
+    }
+
+    const blocked = failing();
+    if (blocked.length) {
+      const original = colors.primary;
+      const detail = blocked.map(token => `${token} ${contrast(original, colors[token]).toFixed(2)}:1`).join(', ');
+      const visible = c => reaches(c, colors, FILL_SURFACES, 3);
+      const labelled = c => visible(c) && contrast(colors.onPrimary, c) >= 4.5;
+      const replacement = keepPrimary ? null : (explicit.has('onPrimary') && nearest(original, labelled)) ||
+        nearest(original, c => visible(c) && roomyLabel(colors, c)) || nearest(original, visible);
+      if (replacement) {
+        set('primary', replacement, 'Button primary against ' + blocked[0], contrast(replacement, colors[blocked[0]]));
+        const label = roomyLabel(colors, replacement);
+        if (!explicit.has('onPrimary') && label && label !== colors.onPrimary) set('onPrimary', label, 'Button label on primary', contrast(label, replacement));
+        warnings.push(`${mode}.primary changed from ${original} to ${replacement}: the original is below 3:1 against ${detail}. To keep it exact, change those surfaces.`);
+      } else {
+        warnings.push(`${mode}.primary stays ${original} but is below 3:1 against ${detail}. Change those surfaces or use a different primary in ${mode} mode.`);
+      }
+    }
+
+    if (contrast(colors.onPrimary, colors.primary) < 4.5) {
+      const label = labelFor(colors, [colors.primary, ...['hover', 'pressed'].filter(token => !derived.has(token)).map(token => colors[token])]) || labelFor(colors, [colors.primary]);
+      set('onPrimary', label, 'Button label on primary', contrast(label, colors.primary));
+    }
+    // Without this, one label may be unable to suit an old hover shade and the new primary at once.
+    for (const [token, amount] of [['hover', 0.12], ['pressed', 0.24]]) {
+      if (explicit.has(token) || derived.has(token) || !shadeFails(colors, token)) continue;
+      const next = shade(colors, amount, [token === 'hover' ? colors.pressed : colors.hover]);
+      if (next !== colors[token]) set(token, next, 'Button label on ' + token, contrast(colors.onPrimary, next));
+    }
+    return {changes, warnings};
+  }
+
+  // Followers that no longer match the source recipe or primary were customized, so they count as explicit.
+  function explicitRoles(colors, source) {
+    const expected = {...colors};
+    for (const token of PRIMARY_FOLLOWERS) expected[token] = source[token];
+    deriveFromPrimary(expected, new Set());
+    return new Set(TOKENS.filter(token => colors[token] !== source[token] && !(PRIMARY_FOLLOWERS.includes(token) && colors[token] === expected[token])));
+  }
+
+  // Applies each customized primary to its mode. explicit is {light: Set, dark: Set} of roles the caller chose.
+  // The playground and the agent tools both build themes through this function and repairTheme.
+  function applyPrimary(input, {explicit, derive = true, fix = false, keepPrimary = false}) {
+    const theme = {...input, light: modeValues(input.light, 'light'), dark: modeValues(input.dark, 'dark')};
+    const derived = [], changes = [], warnings = [];
+    for (const mode of MODES) {
+      const chosen = explicit[mode] || new Set();
+      if (!chosen.has('primary')) continue;
+      if (fix) {
+        const settled = settlePrimary(mode, theme[mode], {keepPrimary, explicit: chosen, derived: new Set(derive ? PRIMARY_FOLLOWERS.filter(token => !chosen.has(token)) : [])});
+        changes.push(...settled.changes);
+        warnings.push(...settled.warnings);
+      }
+      if (derive) derived.push(...deriveFromPrimary(theme[mode], chosen).map(item => ({mode, ...item})));
+    }
+    if (!fix) return {theme, derived, changes, warnings};
+    const repaired = repairTheme(theme, {keepPrimary});
+    return {theme: repaired.theme, derived, changes: [...changes, ...repaired.changes], warnings: [...new Set([...warnings, ...repaired.warnings])]};
+  }
+
+  // Repairs primary first, then applies single-role suggestions until everything passes or none is safe.
+  function repairTheme(input, {keepPrimary = false} = {}) {
+    const theme = {...input, light: modeValues(input.light, 'light'), dark: modeValues(input.dark, 'dark')};
+    const changes = [], warnings = [];
+    for (const mode of MODES) {
+      const colors = theme[mode];
+      const primaryFails = contrast(colors.onPrimary, colors.primary) < 4.5 || !reaches(colors.primary, colors, FILL_SURFACES, 3);
+      if (!primaryFails) continue;
+      const settled = settlePrimary(mode, colors, {keepPrimary, explicit: new Set(), derived: new Set()});
+      changes.push(...settled.changes);
+      warnings.push(...settled.warnings);
+    }
+    for (let step = 0; step < TOKENS.length * 2; step++) {
+      const failing = audit(theme).filter(row => !row.pass && !(keepPrimary && row.foreground === 'primary'));
+      let applied = false;
+      for (const issue of failing) {
+        const fix = suggestion(theme, issue);
+        if (!fix) continue;
+        changes.push({mode: issue.mode, token: fix.token, from: theme[issue.mode][fix.token], to: fix.color, fixed: issue.label, ratio: round(fix.afterRatio)});
+        theme[issue.mode][fix.token] = fix.color;
+        applied = true;
+        break;
+      }
+      if (!applied) break;
+    }
+    return {theme, changes, warnings};
+  }
+
   function validatePreset(input) {
     const required = ['version', 'name', 'basePaletteId', 'font', 'light', 'dark', 'template'];
     exactKeys(input, [...required, 'id'], required, 'Preset');
@@ -190,7 +365,7 @@
     }
   }
 
-  const api = Object.freeze({TOKENS, PALETTE_IDS, FONT_IDS, TEMPLATE_IDS, STORAGE_KEY, MAX_PRESETS, MAX_IMPORT_BYTES, normalizeHex, contrast, audit, suggestion, validatePreset, parseImport, loadLibrary, saveLibrary});
+  const api = Object.freeze({TOKENS, PALETTE_IDS, FONT_IDS, TEMPLATE_IDS, STORAGE_KEY, MAX_PRESETS, MAX_IMPORT_BYTES, normalizeHex, contrast, audit, suggestion, PRIMARY_FOLLOWERS, explicitRoles, applyPrimary, repairTheme, validatePreset, parseImport, loadLibrary, saveLibrary});
   root.AtlasCore = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

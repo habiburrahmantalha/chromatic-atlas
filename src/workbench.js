@@ -12,6 +12,7 @@ let storageMessage = libraryResult.error || '';
 let draft = freshDraft(palettes[0]);
 let auditRows = [];
 let suggestions = new Map();
+let followPrimary = true;
 
 function freshDraft(p) {
  return {version:1,name:p.name,basePaletteId:p.id,font:state.font,template:state.template,light:clone(p.light),dark:clone(p.dark)};
@@ -44,7 +45,7 @@ function rememberDraft() {
  try {
   const valid=currentPreset();workingDrafts[valid.basePaletteId]=clone(valid);
   if(!browserStorage) throw Error('Storage unavailable');
-  browserStorage.setItem(DRAFT_KEY,JSON.stringify({version:1,paletteId:valid.basePaletteId,view:state.view,size:state.size,editMode:state.editMode,drafts:Object.values(workingDrafts)}));
+  browserStorage.setItem(DRAFT_KEY,JSON.stringify({version:1,paletteId:valid.basePaletteId,view:state.view,size:state.size,editMode:state.editMode,followPrimary,drafts:Object.values(workingDrafts)}));
   $('#draft-status').textContent='Drafts autosaved in this browser. Save a named preset to keep a reusable snapshot.';
  } catch(error) {
   if(!draft.name.trim()) $('#draft-status').textContent='Enter a theme name to save your draft.';
@@ -71,6 +72,7 @@ function restoreWorkbench() {
   state.view=['both','light','dark'].includes(saved.view)?saved.view:'both';
   state.size=['fluid','mobile'].includes(saved.size)?saved.size:'fluid';
   state.editMode=['light','dark'].includes(saved.editMode)?saved.editMode:'light';
+  followPrimary=saved.followPrimary!==false;
   $('#draft-status').textContent='Your last working draft has been restored from this browser.';
  } catch(_) {setStorageNotice('A saved draft could not be read. Original palettes are available; import a preset backup if needed.');}
 }
@@ -84,7 +86,7 @@ function syncControls() {
  $('#font-select').value=state.font;$('#template-select').value=state.template;
  $('#theme-name').value=draft.name;
  $$('[data-edit-mode]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.editMode===state.editMode));
- $('#undo-edit').disabled=!editHistory.length;
+ $('#undo-edit').disabled=!editHistory.length;$('#follow-primary').checked=followPrimary;
  refreshSelectUI();
 }
 function selectPalette(index) {
@@ -138,7 +140,7 @@ function renderPreview() {
  for(const id of ['preview-grid','builder-preview','gallery-grid'])bindDemo($('#'+id));
  $$('[data-view]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.view===state.view));
  $$('[data-size]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.size===state.size));
- const f=FONTS[state.font];$('#font-status').textContent=f.required.length?`${f.name}: embedded for a consistent offline preview.`:'System font: the actual face follows your device.';
+ const f=FONTS[state.font];$('#font-status').textContent=f.required.length?`${f.name}: bundled for a consistent preview.`:'System font: the actual face follows your device.';
  $('#source-swatches').innerHTML=paletteColors(p).map((c,i)=>`<button type="button" class="swatch" data-copy="${c}" aria-label="Copy source color ${i+1}, ${c}"><span class="chip" style="background:${c};color:${inkOn(c)}">${i+1}</span><span class="meta">${c}</span></button>`).join('');
  $('#pairing-note').textContent='These original source swatches never change. Custom semantic roles are shown in Theme builder and exported tokens.';
  $$('[data-copy]',$('#panel-preview')).forEach(b=>b.addEventListener('click',()=>copy(b.dataset.copy,b.dataset.copy+' copied')));
@@ -151,18 +153,38 @@ function renderEditor() {
  $$('[data-edit-color]').forEach(input=>input.addEventListener('input',()=>{const key=input.dataset.editColor;$('#edit-'+key).value=input.value.toUpperCase();changeToken(key,input.value)}));
  $$('[data-edit-hex]').forEach(input=>input.addEventListener('input',()=>changeToken(input.dataset.editHex,input.value)));
 }
+// Sets one role. A new primary also updates the roles that still follow it, as the agent tools do.
+function setRole(mode,key,color) {
+ if(key!=='primary'||!followPrimary){draft[mode][key]=color;return [];}
+ const explicit=AtlasCore.explicitRoles(draft[mode],palettes[state.palette][mode]);explicit.add('primary');
+ draft[mode].primary=color;
+ const result=AtlasCore.applyPrimary(draft,{explicit:{[mode]:explicit}});
+ draft[mode]=result.theme[mode];
+ return result.derived.map(item=>item.token);
+}
+function syncEditorFields(keys) {
+ for(const key of keys){const value=draft[state.editMode][key];$('#edit-'+key).value=value;$('#edit-'+key).setAttribute('aria-invalid',false);$('#error-'+key).textContent='';$(`[data-edit-color="${key}"]`).value=value;}
+}
+function fixAll() {
+ const failing=new Set(AtlasCore.audit(draft).filter(row=>!row.pass).map(row=>row.mode)),explicit={};
+ for(const mode of failing)explicit[mode]=AtlasCore.explicitRoles(draft[mode],palettes[state.palette][mode]);
+ const result=AtlasCore.applyPrimary(draft,{explicit,derive:followPrimary,fix:true});
+ const left=AtlasCore.audit(result.theme).filter(row=>!row.pass).length;
+ if(['light','dark'].some(m=>AtlasCore.TOKENS.some(k=>draft[m][k]!==result.theme[m][k]))){pushHistory();draft.light=result.theme.light;draft.dark=result.theme.dark;rememberDraft();renderEditor();renderPreview();renderMatrix();renderAudit();}
+ $('#fix-status').textContent=[left?`${left} pair${left===1?'':'s'} still need a manual change.`:'All listed pairs pass. Undo is available.',...result.warnings].join(' ');
+}
 function changeToken(key,value) {
  const color=normalizeHex(value),input=$('#edit-'+key),error=$('#error-'+key);
  input.setAttribute('aria-invalid',!color);error.textContent=color?'':'Use an opaque #RGB or #RRGGBB color.';
  if(!color)return;
  $(`[data-edit-color="${key}"]`).value=color;
  if(draft[state.editMode][key]===color)return;
- pushHistory();draft[state.editMode][key]=color;rememberDraft();renderPreview();renderMatrix();renderAudit();
+ pushHistory();syncEditorFields(setRole(state.editMode,key,color));$('#fix-status').textContent='';rememberDraft();renderPreview();renderMatrix();renderAudit();
 }
 function renderAudit() {
  auditRows=AtlasCore.audit(draft);suggestions=new Map();
  const failures=auditRows.filter(r=>!r.pass),summary=`${auditRows.length-failures.length} of ${auditRows.length} pairs pass${failures.length?' · '+failures.length+' need attention':'. Both modes meet the listed thresholds.'}`;
- $('#audit-summary').textContent=summary;
+ $('#audit-summary').textContent=summary;$('#fix-all').disabled=!failures.length;
  $('#live-audit').innerHTML=`<span class="audit-badge ${failures.length?'needs-work':'all-pass'}">${failures.length?'! '+failures.length+' contrast issues':'✓ '+auditRows.length+' contrast pairs pass'}</span><button type="button" class="note-link" data-audit-jump>Review contrast in builder →</button>`;
  $('[data-audit-jump]').addEventListener('click',()=>{selectTab('builder',true);$('#audit-title').scrollIntoView({block:'start',behavior:'auto'})});
  const modeRows=auditRows.filter(r=>r.mode===state.editMode),modeFails=modeRows.filter(r=>!r.pass);
@@ -176,7 +198,7 @@ function renderAudit() {
   if(!row.pass){const cacheKey=row.mode+':'+row.foreground;if(!proposalCache.has(cacheKey))proposalCache.set(cacheKey,AtlasCore.suggestion(draft,row));proposal=proposalCache.get(cacheKey);if(proposal){proposal={...proposal,afterRatio:contrast(proposal.color,draft[row.mode][row.background])};suggestions.set(row.id,proposal);}}
   return `<article class="audit-row ${row.pass?'audit-pass':'audit-fail'}"><div><span class="audit-mode">${row.mode}</span><h4>${escapeHTML(row.label)}</h4><p>${draft[row.mode][row.foreground]} / ${draft[row.mode][row.background]} · ${row.threshold}:1 required</p></div><div class="audit-measure"><strong>${row.ratio.toFixed(2)}:1</strong><span>${row.pass?'Pass':'Fail'}</span></div><div class="audit-suggestion">${row.pass?'':proposal?`<p>Set ${proposal.token} to <b>${proposal.color}</b><br>This pair becomes ${proposal.afterRatio.toFixed(2)}:1.</p><button type="button" class="action" data-fix="${row.id}">Apply ${proposal.color}</button>`:'<p>No single foreground adjustment passes all affected pairs. Adjust the backgrounds or paired labels.</p>'}</div></article>`;
  }).join('');
- $$('[data-fix]').forEach(b=>b.addEventListener('click',()=>{const row=auditRows.find(r=>r.id===b.dataset.fix),suggestion=suggestions.get(b.dataset.fix);if(!row||!suggestion)return;pushHistory();draft[row.mode][suggestion.token]=suggestion.color;rememberDraft();renderEditor();renderPreview();renderMatrix();renderAudit();toast(`${row.mode} ${suggestion.token} updated to ${suggestion.color}. Undo is available.`)}));
+ $$('[data-fix]').forEach(b=>b.addEventListener('click',()=>{const row=auditRows.find(r=>r.id===b.dataset.fix),suggestion=suggestions.get(b.dataset.fix);if(!row||!suggestion)return;pushHistory();setRole(row.mode,suggestion.token,suggestion.color);rememberDraft();renderEditor();renderPreview();renderMatrix();renderAudit();toast(`${row.mode} ${suggestion.token} updated to ${suggestion.color}. Undo is available.`)}));
 }
 function renderLibrary() {
  const selected=$('#preset-select').value||state.activePresetId||'';
@@ -213,7 +235,7 @@ function loadPreset(id) {
  draft=clone(preset);state.palette=palettes.findIndex(p=>p.id===draft.basePaletteId);state.font=draft.font;state.template=draft.template;state.activePresetId=preset.id;editHistory=[];
  syncControls();rememberDraft();renderAll();$('#preset-select').value=id;refreshSelectUI();setPresetMessage('Loaded “'+preset.name+'”. Edit its name and choose Update loaded preset to rename it.');
 }
-function renderAll() {renderPaletteList();renderEditor();renderPreview();renderMatrix();renderAudit();renderLibrary();}
+function renderAll() {$('#fix-status').textContent='';renderPaletteList();renderEditor();renderPreview();renderMatrix();renderAudit();renderLibrary();}
 
 restoreWorkbench();setStorageNotice(storageMessage);syncControls();
 $('#palette-search').addEventListener('input',renderPaletteList);
@@ -225,6 +247,8 @@ $$('[data-size]').forEach(b=>b.addEventListener('click',()=>{state.size=b.datase
 $$('[data-edit-mode]').forEach(b=>b.addEventListener('click',()=>{state.editMode=b.dataset.editMode;rememberDraft();renderEditor();renderPreview();renderAudit()}));
 $('#theme-name').addEventListener('input',e=>{draft.name=e.target.value;rememberDraft();$('#current-palette').textContent=draft.name||'Untitled theme'});
 $('#undo-edit').addEventListener('click',undoEdit);
+$('#fix-all').addEventListener('click',fixAll);
+$('#follow-primary').addEventListener('change',e=>{followPrimary=e.target.checked;rememberDraft()});
 $('#reset-mode').addEventListener('click',()=>{pushHistory();draft[state.editMode]=clone(palettes[state.palette][state.editMode]);rememberDraft();renderAll();toast(state.editMode+' mode restored to its original recipe.')});
 $('#audit-mode').addEventListener('change',renderAudit);$('#show-passing').addEventListener('change',renderAudit);
 $('#save-preset').addEventListener('click',()=>saveCurrent(false));$('#update-preset').addEventListener('click',()=>saveCurrent(true));

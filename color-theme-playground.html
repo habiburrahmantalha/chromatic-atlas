@@ -36,6 +36,7 @@
 .theme-name-label{display:flex;flex-direction:column;gap:7px;flex:1;min-width:160px;font-size:12px;font-weight:600}
 .theme-name-label input{width:100%;height:42px;background:white;color:var(--ink);border:1px solid #91A194;border-radius:7px;padding:8px 11px;font-size:15px}
 .builder-header .action{min-height:40px}.builder-header .segmented button{min-height:34px}
+.follow-primary{display:flex;align-items:flex-start;gap:8px;font-size:12px;line-height:1.5;margin-top:12px}.follow-primary input{margin-top:3px}.fix-status{font-size:12px;line-height:1.6;margin:0 0 12px}.fix-status:empty{display:none}
 .builder-save-status{font-size:11px;line-height:1.6;color:var(--muted);margin:10px 0 20px;min-height:18px}
 .builder-grid{display:grid;grid-template-columns:minmax(250px,.9fr) minmax(280px,1.1fr);gap:24px;align-items:start}
 .builder-preview{position:sticky;top:16px;min-width:0}.builder-preview .small-heading{gap:10px}.builder-preview .app-content h3{font-size:22px}.builder-preview .app-head-row{align-items:flex-start}
@@ -208,9 +209,10 @@
 <section id="panel-builder" class="tab-panel" role="tabpanel" aria-labelledby="tab-builder" hidden>
  <div class="section-heading"><div><p class="eyebrow">Your own color system</p><h2>Fine-tune every relationship.</h2><p>Choose a mode, edit its roles, and watch the same interface update. Your original source palette stays intact.</p></div></div>
  <div class="builder-header"><label class="theme-name-label" for="theme-name">Theme name<input id="theme-name" type="text" maxlength="60" required></label><div class="control"><label>Editing mode</label><div class="segmented" role="group" aria-label="Editing mode"><button type="button" data-edit-mode="light" aria-pressed="true">Light</button><button type="button" data-edit-mode="dark" aria-pressed="false">Dark</button></div></div><div class="actions"><button class="action" type="button" id="undo-edit" disabled>Undo change</button><button class="action" type="button" id="reset-mode">Reset this mode</button></div></div>
+ <label class="inline-check follow-primary" for="follow-primary"><input type="checkbox" id="follow-primary" checked> Update hover, pressed, focus, selected and link colors when primary changes. Colors you edit yourself are kept.</label>
  <p class="builder-save-status" id="draft-status" role="status"></p>
  <div class="builder-grid"><div><div id="token-editor" class="token-editor"></div></div><div class="builder-preview"><div class="small-heading">Live preview<span id="builder-preview-label"></span></div><div id="builder-preview"></div><div class="builder-summary" id="builder-summary"></div></div></div>
- <section class="audit-section" aria-labelledby="audit-title"><div class="section-heading"><div><h3 id="audit-title">Automatic contrast audit</h3><p id="audit-summary" aria-live="polite"></p></div><div class="audit-filters"><label for="audit-mode">Mode<select id="audit-mode"><option value="all">Both modes</option><option value="light">Light</option><option value="dark">Dark</option></select></label><label class="inline-check"><input type="checkbox" id="show-passing"> Show passing pairs</label></div></div><div id="audit-results"></div><p class="footnote audit-note">Normal text ≥4.5:1; essential boundaries and action fills ≥3:1. Suggestions are checked against all listed relationships involving that token. A ratio pass is not a full accessibility audit; images, transparency and layout need separate review.</p></section>
+ <section class="audit-section" aria-labelledby="audit-title"><div class="section-heading"><div><h3 id="audit-title">Automatic contrast audit</h3><p id="audit-summary" aria-live="polite"></p></div><div class="audit-filters"><label for="audit-mode">Mode<select id="audit-mode"><option value="all">Both modes</option><option value="light">Light</option><option value="dark">Dark</option></select></label><label class="inline-check"><input type="checkbox" id="show-passing"> Show passing pairs</label><button type="button" class="action" id="fix-all" disabled>Fix all</button></div></div><p id="fix-status" class="fix-status" role="status"></p><div id="audit-results"></div><p class="footnote audit-note">Normal text ≥4.5:1; essential boundaries and action fills ≥3:1. Suggestions are checked against all listed relationships involving that token. A ratio pass is not a full accessibility audit; images, transparency and layout need separate review.</p></section>
  <section class="presets-section" aria-labelledby="presets-title"><div class="section-heading"><div><h3 id="presets-title">Your preset library</h3><p>Saved in this browser. Export a preset or library to move it to another device.</p></div><div class="actions"><button type="button" class="action solid" id="save-preset">Save as new preset</button><button type="button" class="action" id="update-preset" disabled>Update loaded preset</button></div></div>
  <div class="preset-bar"><label for="preset-select">Saved presets<select id="preset-select"><option value="">Choose a saved preset</option></select></label><div class="actions"><button type="button" class="action" id="load-preset">Load preset</button><button type="button" class="action" id="delete-preset">Delete preset</button></div></div>
  <div class="delete-confirm" id="delete-confirm" hidden><p id="delete-description"></p><button type="button" class="action" id="cancel-delete">Keep preset</button><button type="button" class="action danger" id="confirm-delete">Delete saved preset</button></div>
@@ -947,6 +949,181 @@ const FONT_FILES=["Inter.ttf", "PlusJakartaSans.ttf", "Manrope.ttf", "SourceSeri
     return best;
   }
 
+  const FILL_SURFACES = [...SURFACES, 'subtle'];
+  const round = ratio => Math.round(ratio * 100) / 100;
+  const mix = (hex, end, amount) => '#' + channels(hex).map(c => Math.round(c + (end - c) * amount).toString(16).padStart(2, '0')).join('').toUpperCase();
+  const reaches = (color, colors, tokens, threshold) => tokens.every(token => contrast(color, colors[token]) >= threshold);
+
+  // Closest color on the paths toward black and white that satisfies accept, or null.
+  function nearest(hex, accept) {
+    const start = channels(hex);
+    let best = null, bestDistance = Infinity;
+    for (const end of [0, 255]) {
+      for (let step = 0; step <= 255; step++) {
+        const candidate = mix(hex, end, step / 255);
+        const distance = channels(candidate).reduce((sum, c, i) => sum + (c - start[i]) ** 2, 0);
+        if (distance < bestDistance && accept(candidate)) { best = candidate; bestDistance = distance; }
+      }
+    }
+    return best;
+  }
+
+  // Black or white always reaches 4.5:1 on an opaque fill, so a label can always be found for one fill.
+  const labelCandidates = colors => [colors.onPrimary, colors.canvas, colors.text, colors.surface, '#FFFFFF', '#000000'];
+  const labelFor = (colors, fills) => labelCandidates(colors).find(label => fills.every(fill => contrast(label, fill) >= 4.5));
+
+  // Black or white, whichever is further from the label: hover and pressed move that way.
+  const awayFrom = label => contrast(label, '#000000') > contrast(label, '#FFFFFF') ? 0 : 255;
+
+  // A label for primary that also leaves room for a visible hover shade.
+  const roomyLabel = (colors, primary) => labelCandidates(colors).find(label =>
+    contrast(label, primary) >= 4.5 && reaches(mix(primary, awayFrom(label), 0.12), colors, FILL_SURFACES, 3));
+
+  // A visibly different shade of primary for hover/pressed, preferably moving away from the label color.
+  function shade(colors, amount, avoid = []) {
+    const {primary, onPrimary} = colors;
+    const away = awayFrom(onPrimary);
+    let best = null, bestCost = Infinity;
+    for (const end of [0, 255]) {
+      for (let step = 2; step <= 50; step++) {
+        const candidate = mix(primary, end, step / 100);
+        const cost = Math.abs(step / 100 - amount) + (end === away ? 0 : 0.15);
+        if (cost >= bestCost || avoid.includes(candidate) || contrast(candidate, primary) < 1.08) continue;
+        if (contrast(onPrimary, candidate) < 4.5 || !reaches(candidate, colors, FILL_SURFACES, 3)) continue;
+        best = candidate; bestCost = cost;
+      }
+    }
+    if (best) return best;
+    // With room for only one shade, hover and pressed share it so both still differ from primary.
+    const passes = color => contrast(onPrimary, color) >= 4.5 && reaches(color, colors, FILL_SURFACES, 3);
+    return avoid.find(color => color !== primary && passes(color)) || (passes(primary) ? primary : mix(primary, away, amount));
+  }
+
+  const shadeFails = (colors, token) => contrast(colors.onPrimary, colors[token]) < 4.5 || !reaches(colors[token], colors, FILL_SURFACES, 3);
+
+  // Roles that follow primary unless they are set explicitly.
+  const PRIMARY_FOLLOWERS = Object.freeze(['hover', 'pressed', 'focus', 'link', 'selected', 'onSelected']);
+
+  // Updates the followers in colors to match its primary. Roles in explicit are left alone.
+  function deriveFromPrimary(colors, explicit) {
+    const before = {...colors};
+    const open = token => !explicit.has(token);
+    if (open('hover')) colors.hover = shade(colors, 0.12, [colors.pressed].filter(() => !open('pressed')));
+    if (open('pressed')) colors.pressed = shade(colors, 0.24, [colors.hover]);
+    if (open('focus')) colors.focus = nearest(colors.primary, c => reaches(c, colors, FILL_SURFACES, 3)) || colors.focus;
+    if (open('link')) colors.link = nearest(colors.primary, c => reaches(c, colors, SURFACES, 4.5)) || colors.link;
+    if (open('selected') && open('onSelected')) {
+      colors.selected = colors.primary;
+      colors.onSelected = labelFor(colors, [colors.primary]);
+    } else if (open('selected') && contrast(colors.onSelected, colors.primary) >= 4.5) colors.selected = colors.primary;
+    return TOKENS.filter(token => colors[token] !== before[token]).map(token => ({token, from: before[token], to: colors[token]}));
+  }
+
+  // Makes primary usable while changing it last: soft fill first, then primary itself, then its label.
+  function settlePrimary(mode, colors, {keepPrimary, explicit, derived}) {
+    const changes = [], warnings = [];
+    const set = (token, to, fixed, ratio) => {
+      changes.push({mode, token, from: colors[token], to, fixed, ratio: round(ratio)});
+      colors[token] = to;
+    };
+    const failing = () => FILL_SURFACES.filter(token => contrast(colors.primary, colors[token]) < 3);
+
+    if (failing().join() === 'subtle' && !explicit.has('subtle')) {
+      // Roles about to be derived will adapt to the new fill; every other role must still pass on it.
+      const others = ['focus', 'hover', 'pressed'].filter(token => !derived.has(token) && contrast(colors[token], colors.subtle) >= 3);
+      const separation = Math.min(1.15, contrast(colors.subtle, colors.surface));
+      const subtle = nearest(colors.subtle, c => contrast(colors.primary, c) >= 3 && contrast(colors.onSubtle, c) >= 4.5 &&
+        contrast(c, colors.surface) >= separation && others.every(token => contrast(colors[token], c) >= 3));
+      if (subtle) set('subtle', subtle, 'Button primary against contextual fill', contrast(colors.primary, subtle));
+    }
+
+    const blocked = failing();
+    if (blocked.length) {
+      const original = colors.primary;
+      const detail = blocked.map(token => `${token} ${contrast(original, colors[token]).toFixed(2)}:1`).join(', ');
+      const visible = c => reaches(c, colors, FILL_SURFACES, 3);
+      const labelled = c => visible(c) && contrast(colors.onPrimary, c) >= 4.5;
+      const replacement = keepPrimary ? null : (explicit.has('onPrimary') && nearest(original, labelled)) ||
+        nearest(original, c => visible(c) && roomyLabel(colors, c)) || nearest(original, visible);
+      if (replacement) {
+        set('primary', replacement, 'Button primary against ' + blocked[0], contrast(replacement, colors[blocked[0]]));
+        const label = roomyLabel(colors, replacement);
+        if (!explicit.has('onPrimary') && label && label !== colors.onPrimary) set('onPrimary', label, 'Button label on primary', contrast(label, replacement));
+        warnings.push(`${mode}.primary changed from ${original} to ${replacement}: the original is below 3:1 against ${detail}. To keep it exact, change those surfaces.`);
+      } else {
+        warnings.push(`${mode}.primary stays ${original} but is below 3:1 against ${detail}. Change those surfaces or use a different primary in ${mode} mode.`);
+      }
+    }
+
+    if (contrast(colors.onPrimary, colors.primary) < 4.5) {
+      const label = labelFor(colors, [colors.primary, ...['hover', 'pressed'].filter(token => !derived.has(token)).map(token => colors[token])]) || labelFor(colors, [colors.primary]);
+      set('onPrimary', label, 'Button label on primary', contrast(label, colors.primary));
+    }
+    // Without this, one label may be unable to suit an old hover shade and the new primary at once.
+    for (const [token, amount] of [['hover', 0.12], ['pressed', 0.24]]) {
+      if (explicit.has(token) || derived.has(token) || !shadeFails(colors, token)) continue;
+      const next = shade(colors, amount, [token === 'hover' ? colors.pressed : colors.hover]);
+      if (next !== colors[token]) set(token, next, 'Button label on ' + token, contrast(colors.onPrimary, next));
+    }
+    return {changes, warnings};
+  }
+
+  // Followers that no longer match the source recipe or primary were customized, so they count as explicit.
+  function explicitRoles(colors, source) {
+    const expected = {...colors};
+    for (const token of PRIMARY_FOLLOWERS) expected[token] = source[token];
+    deriveFromPrimary(expected, new Set());
+    return new Set(TOKENS.filter(token => colors[token] !== source[token] && !(PRIMARY_FOLLOWERS.includes(token) && colors[token] === expected[token])));
+  }
+
+  // Applies each customized primary to its mode. explicit is {light: Set, dark: Set} of roles the caller chose.
+  // The playground and the agent tools both build themes through this function and repairTheme.
+  function applyPrimary(input, {explicit, derive = true, fix = false, keepPrimary = false}) {
+    const theme = {...input, light: modeValues(input.light, 'light'), dark: modeValues(input.dark, 'dark')};
+    const derived = [], changes = [], warnings = [];
+    for (const mode of MODES) {
+      const chosen = explicit[mode] || new Set();
+      if (!chosen.has('primary')) continue;
+      if (fix) {
+        const settled = settlePrimary(mode, theme[mode], {keepPrimary, explicit: chosen, derived: new Set(derive ? PRIMARY_FOLLOWERS.filter(token => !chosen.has(token)) : [])});
+        changes.push(...settled.changes);
+        warnings.push(...settled.warnings);
+      }
+      if (derive) derived.push(...deriveFromPrimary(theme[mode], chosen).map(item => ({mode, ...item})));
+    }
+    if (!fix) return {theme, derived, changes, warnings};
+    const repaired = repairTheme(theme, {keepPrimary});
+    return {theme: repaired.theme, derived, changes: [...changes, ...repaired.changes], warnings: [...new Set([...warnings, ...repaired.warnings])]};
+  }
+
+  // Repairs primary first, then applies single-role suggestions until everything passes or none is safe.
+  function repairTheme(input, {keepPrimary = false} = {}) {
+    const theme = {...input, light: modeValues(input.light, 'light'), dark: modeValues(input.dark, 'dark')};
+    const changes = [], warnings = [];
+    for (const mode of MODES) {
+      const colors = theme[mode];
+      const primaryFails = contrast(colors.onPrimary, colors.primary) < 4.5 || !reaches(colors.primary, colors, FILL_SURFACES, 3);
+      if (!primaryFails) continue;
+      const settled = settlePrimary(mode, colors, {keepPrimary, explicit: new Set(), derived: new Set()});
+      changes.push(...settled.changes);
+      warnings.push(...settled.warnings);
+    }
+    for (let step = 0; step < TOKENS.length * 2; step++) {
+      const failing = audit(theme).filter(row => !row.pass && !(keepPrimary && row.foreground === 'primary'));
+      let applied = false;
+      for (const issue of failing) {
+        const fix = suggestion(theme, issue);
+        if (!fix) continue;
+        changes.push({mode: issue.mode, token: fix.token, from: theme[issue.mode][fix.token], to: fix.color, fixed: issue.label, ratio: round(fix.afterRatio)});
+        theme[issue.mode][fix.token] = fix.color;
+        applied = true;
+        break;
+      }
+      if (!applied) break;
+    }
+    return {theme, changes, warnings};
+  }
+
   function validatePreset(input) {
     const required = ['version', 'name', 'basePaletteId', 'font', 'light', 'dark', 'template'];
     exactKeys(input, [...required, 'id'], required, 'Preset');
@@ -1015,7 +1192,7 @@ const FONT_FILES=["Inter.ttf", "PlusJakartaSans.ttf", "Manrope.ttf", "SourceSeri
     }
   }
 
-  const api = Object.freeze({TOKENS, PALETTE_IDS, FONT_IDS, TEMPLATE_IDS, STORAGE_KEY, MAX_PRESETS, MAX_IMPORT_BYTES, normalizeHex, contrast, audit, suggestion, validatePreset, parseImport, loadLibrary, saveLibrary});
+  const api = Object.freeze({TOKENS, PALETTE_IDS, FONT_IDS, TEMPLATE_IDS, STORAGE_KEY, MAX_PRESETS, MAX_IMPORT_BYTES, normalizeHex, contrast, audit, suggestion, PRIMARY_FOLLOWERS, explicitRoles, applyPrimary, repairTheme, validatePreset, parseImport, loadLibrary, saveLibrary});
   root.AtlasCore = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);
@@ -1423,7 +1600,7 @@ function selectTab(tab,focus=false){
  $$('.tab-panel').forEach(p=>p.hidden=p.id!=='panel-'+tab);
 }
 function exportFonts(){const f=FONTS[state.font],clean=s=>s.replace(/"Atlas [^"]+", /g,'');return {name:f.name,body:clean(f.body),display:clean(f.display),mono:clean(f.mono||'ui-monospace, SFMono-Regular, Menlo, monospace')}}
-function cssExport(){const p=activeTheme(),font=exportFonts();return `/* Chromatic Atlas · ${p.name.replace(/\*\//g, "* /")}\n   Opaque sRGB theme tokens; validate rendered states.\n   Source palette: ${paletteColors(p).join(', ')}\n   Font binaries are embedded in the playground only.\n   Supply the named fonts or use the fallback stack in your app. */\n\n`+['light','dark'].map(m=>`${m==='light'?':root, ':''}[data-theme="${m}"] {\n${Object.entries(p[m]).filter(([k,v])=>normalizeHex(v)).map(([k,v])=>'  --'+k.replace(/[A-Z]/g,c=>'-'+c.toLowerCase())+': '+v+';').join('\n')}\n${Object.entries(DATA.semantic[m]).flatMap(([name,pair])=>['  --'+name+'-fg: '+pair.fg+';','  --'+name+'-bg: '+pair.bg+';']).join('\n')}\n  --font-body: ${font.body.replace(/"Atlas Inter", /g,'').replace(/"Atlas Manrope", /g,'').replace(/"Atlas Plex Sans", /g,'')};\n  --font-heading: ${font.display.replace(/"Atlas Inter", /g,'').replace(/"Atlas Manrope", /g,'').replace(/"Atlas Serif", /g,'').replace(/"Atlas Jakarta", /g,'').replace(/"Atlas Plex Sans", /g,'')};\n  --font-mono: ${font.mono};\n}\n`).join('\n')}
+function cssExport(){const p=activeTheme(),font=exportFonts();return `/* Chromatic Atlas · ${p.name.replace(/\*\//g, "* /")}\n   Opaque sRGB theme tokens; validate rendered states.\n   Source palette: ${paletteColors(p).join(', ')}\n   Font binaries are bundled with the playground only.\n   Supply the named fonts or use the fallback stack in your app. */\n\n`+['light','dark'].map(m=>`${m==='light'?':root, ':''}[data-theme="${m}"] {\n${Object.entries(p[m]).filter(([k,v])=>normalizeHex(v)).map(([k,v])=>'  --'+k.replace(/[A-Z]/g,c=>'-'+c.toLowerCase())+': '+v+';').join('\n')}\n${Object.entries(DATA.semantic[m]).flatMap(([name,pair])=>['  --'+name+'-fg: '+pair.fg+';','  --'+name+'-bg: '+pair.bg+';']).join('\n')}\n  --font-body: ${font.body.replace(/"Atlas Inter", /g,'').replace(/"Atlas Manrope", /g,'').replace(/"Atlas Plex Sans", /g,'')};\n  --font-heading: ${font.display.replace(/"Atlas Inter", /g,'').replace(/"Atlas Manrope", /g,'').replace(/"Atlas Serif", /g,'').replace(/"Atlas Jakarta", /g,'').replace(/"Atlas Plex Sans", /g,'')};\n  --font-mono: ${font.mono};\n}\n`).join('\n')}
 function renderFontGuide(){$('#font-guide-rows').innerHTML=Object.entries(FONTS).map(([id,f])=>`<div class="font-row"><div class="specimen" style='font-family:${f.display}'>${f.sample}</div><div><h4>${f.name}</h4><p>${f.note}</p></div><div><p>${f.role}</p><button type="button" data-font-try="${id}">Try this pairing →</button></div></div>`).join('');$$('[data-font-try]').forEach(b=>b.addEventListener('click',()=>{pushHistory();state.font=b.dataset.fontTry;$('#font-select').value=state.font;rememberDraft();renderPreview();selectTab('preview',true)}));$('#font-license-note').textContent=FONT_FILES.length?`Bundled fonts: ${FONT_FILES.join(', ')}. License notices follow. System UI uses fonts supplied by your operating system.`:'No fonts bundled; preview uses available local fonts and system fallbacks.'}
 
 // Drafts keep original palette values intact. Named presets are explicit snapshots.
@@ -1440,6 +1617,7 @@ let storageMessage = libraryResult.error || '';
 let draft = freshDraft(palettes[0]);
 let auditRows = [];
 let suggestions = new Map();
+let followPrimary = true;
 
 function freshDraft(p) {
  return {version:1,name:p.name,basePaletteId:p.id,font:state.font,template:state.template,light:clone(p.light),dark:clone(p.dark)};
@@ -1472,7 +1650,7 @@ function rememberDraft() {
  try {
   const valid=currentPreset();workingDrafts[valid.basePaletteId]=clone(valid);
   if(!browserStorage) throw Error('Storage unavailable');
-  browserStorage.setItem(DRAFT_KEY,JSON.stringify({version:1,paletteId:valid.basePaletteId,view:state.view,size:state.size,editMode:state.editMode,drafts:Object.values(workingDrafts)}));
+  browserStorage.setItem(DRAFT_KEY,JSON.stringify({version:1,paletteId:valid.basePaletteId,view:state.view,size:state.size,editMode:state.editMode,followPrimary,drafts:Object.values(workingDrafts)}));
   $('#draft-status').textContent='Drafts autosaved in this browser. Save a named preset to keep a reusable snapshot.';
  } catch(error) {
   if(!draft.name.trim()) $('#draft-status').textContent='Enter a theme name to save your draft.';
@@ -1499,6 +1677,7 @@ function restoreWorkbench() {
   state.view=['both','light','dark'].includes(saved.view)?saved.view:'both';
   state.size=['fluid','mobile'].includes(saved.size)?saved.size:'fluid';
   state.editMode=['light','dark'].includes(saved.editMode)?saved.editMode:'light';
+  followPrimary=saved.followPrimary!==false;
   $('#draft-status').textContent='Your last working draft has been restored from this browser.';
  } catch(_) {setStorageNotice('A saved draft could not be read. Original palettes are available; import a preset backup if needed.');}
 }
@@ -1512,7 +1691,7 @@ function syncControls() {
  $('#font-select').value=state.font;$('#template-select').value=state.template;
  $('#theme-name').value=draft.name;
  $$('[data-edit-mode]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.editMode===state.editMode));
- $('#undo-edit').disabled=!editHistory.length;
+ $('#undo-edit').disabled=!editHistory.length;$('#follow-primary').checked=followPrimary;
  refreshSelectUI();
 }
 function selectPalette(index) {
@@ -1566,7 +1745,7 @@ function renderPreview() {
  for(const id of ['preview-grid','builder-preview','gallery-grid'])bindDemo($('#'+id));
  $$('[data-view]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.view===state.view));
  $$('[data-size]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.size===state.size));
- const f=FONTS[state.font];$('#font-status').textContent=f.required.length?`${f.name}: embedded for a consistent offline preview.`:'System font: the actual face follows your device.';
+ const f=FONTS[state.font];$('#font-status').textContent=f.required.length?`${f.name}: bundled for a consistent preview.`:'System font: the actual face follows your device.';
  $('#source-swatches').innerHTML=paletteColors(p).map((c,i)=>`<button type="button" class="swatch" data-copy="${c}" aria-label="Copy source color ${i+1}, ${c}"><span class="chip" style="background:${c};color:${inkOn(c)}">${i+1}</span><span class="meta">${c}</span></button>`).join('');
  $('#pairing-note').textContent='These original source swatches never change. Custom semantic roles are shown in Theme builder and exported tokens.';
  $$('[data-copy]',$('#panel-preview')).forEach(b=>b.addEventListener('click',()=>copy(b.dataset.copy,b.dataset.copy+' copied')));
@@ -1579,18 +1758,38 @@ function renderEditor() {
  $$('[data-edit-color]').forEach(input=>input.addEventListener('input',()=>{const key=input.dataset.editColor;$('#edit-'+key).value=input.value.toUpperCase();changeToken(key,input.value)}));
  $$('[data-edit-hex]').forEach(input=>input.addEventListener('input',()=>changeToken(input.dataset.editHex,input.value)));
 }
+// Sets one role. A new primary also updates the roles that still follow it, as the agent tools do.
+function setRole(mode,key,color) {
+ if(key!=='primary'||!followPrimary){draft[mode][key]=color;return [];}
+ const explicit=AtlasCore.explicitRoles(draft[mode],palettes[state.palette][mode]);explicit.add('primary');
+ draft[mode].primary=color;
+ const result=AtlasCore.applyPrimary(draft,{explicit:{[mode]:explicit}});
+ draft[mode]=result.theme[mode];
+ return result.derived.map(item=>item.token);
+}
+function syncEditorFields(keys) {
+ for(const key of keys){const value=draft[state.editMode][key];$('#edit-'+key).value=value;$('#edit-'+key).setAttribute('aria-invalid',false);$('#error-'+key).textContent='';$(`[data-edit-color="${key}"]`).value=value;}
+}
+function fixAll() {
+ const failing=new Set(AtlasCore.audit(draft).filter(row=>!row.pass).map(row=>row.mode)),explicit={};
+ for(const mode of failing)explicit[mode]=AtlasCore.explicitRoles(draft[mode],palettes[state.palette][mode]);
+ const result=AtlasCore.applyPrimary(draft,{explicit,derive:followPrimary,fix:true});
+ const left=AtlasCore.audit(result.theme).filter(row=>!row.pass).length;
+ if(['light','dark'].some(m=>AtlasCore.TOKENS.some(k=>draft[m][k]!==result.theme[m][k]))){pushHistory();draft.light=result.theme.light;draft.dark=result.theme.dark;rememberDraft();renderEditor();renderPreview();renderMatrix();renderAudit();}
+ $('#fix-status').textContent=[left?`${left} pair${left===1?'':'s'} still need a manual change.`:'All listed pairs pass. Undo is available.',...result.warnings].join(' ');
+}
 function changeToken(key,value) {
  const color=normalizeHex(value),input=$('#edit-'+key),error=$('#error-'+key);
  input.setAttribute('aria-invalid',!color);error.textContent=color?'':'Use an opaque #RGB or #RRGGBB color.';
  if(!color)return;
  $(`[data-edit-color="${key}"]`).value=color;
  if(draft[state.editMode][key]===color)return;
- pushHistory();draft[state.editMode][key]=color;rememberDraft();renderPreview();renderMatrix();renderAudit();
+ pushHistory();syncEditorFields(setRole(state.editMode,key,color));$('#fix-status').textContent='';rememberDraft();renderPreview();renderMatrix();renderAudit();
 }
 function renderAudit() {
  auditRows=AtlasCore.audit(draft);suggestions=new Map();
  const failures=auditRows.filter(r=>!r.pass),summary=`${auditRows.length-failures.length} of ${auditRows.length} pairs pass${failures.length?' · '+failures.length+' need attention':'. Both modes meet the listed thresholds.'}`;
- $('#audit-summary').textContent=summary;
+ $('#audit-summary').textContent=summary;$('#fix-all').disabled=!failures.length;
  $('#live-audit').innerHTML=`<span class="audit-badge ${failures.length?'needs-work':'all-pass'}">${failures.length?'! '+failures.length+' contrast issues':'✓ '+auditRows.length+' contrast pairs pass'}</span><button type="button" class="note-link" data-audit-jump>Review contrast in builder →</button>`;
  $('[data-audit-jump]').addEventListener('click',()=>{selectTab('builder',true);$('#audit-title').scrollIntoView({block:'start',behavior:'auto'})});
  const modeRows=auditRows.filter(r=>r.mode===state.editMode),modeFails=modeRows.filter(r=>!r.pass);
@@ -1604,7 +1803,7 @@ function renderAudit() {
   if(!row.pass){const cacheKey=row.mode+':'+row.foreground;if(!proposalCache.has(cacheKey))proposalCache.set(cacheKey,AtlasCore.suggestion(draft,row));proposal=proposalCache.get(cacheKey);if(proposal){proposal={...proposal,afterRatio:contrast(proposal.color,draft[row.mode][row.background])};suggestions.set(row.id,proposal);}}
   return `<article class="audit-row ${row.pass?'audit-pass':'audit-fail'}"><div><span class="audit-mode">${row.mode}</span><h4>${escapeHTML(row.label)}</h4><p>${draft[row.mode][row.foreground]} / ${draft[row.mode][row.background]} · ${row.threshold}:1 required</p></div><div class="audit-measure"><strong>${row.ratio.toFixed(2)}:1</strong><span>${row.pass?'Pass':'Fail'}</span></div><div class="audit-suggestion">${row.pass?'':proposal?`<p>Set ${proposal.token} to <b>${proposal.color}</b><br>This pair becomes ${proposal.afterRatio.toFixed(2)}:1.</p><button type="button" class="action" data-fix="${row.id}">Apply ${proposal.color}</button>`:'<p>No single foreground adjustment passes all affected pairs. Adjust the backgrounds or paired labels.</p>'}</div></article>`;
  }).join('');
- $$('[data-fix]').forEach(b=>b.addEventListener('click',()=>{const row=auditRows.find(r=>r.id===b.dataset.fix),suggestion=suggestions.get(b.dataset.fix);if(!row||!suggestion)return;pushHistory();draft[row.mode][suggestion.token]=suggestion.color;rememberDraft();renderEditor();renderPreview();renderMatrix();renderAudit();toast(`${row.mode} ${suggestion.token} updated to ${suggestion.color}. Undo is available.`)}));
+ $$('[data-fix]').forEach(b=>b.addEventListener('click',()=>{const row=auditRows.find(r=>r.id===b.dataset.fix),suggestion=suggestions.get(b.dataset.fix);if(!row||!suggestion)return;pushHistory();setRole(row.mode,suggestion.token,suggestion.color);rememberDraft();renderEditor();renderPreview();renderMatrix();renderAudit();toast(`${row.mode} ${suggestion.token} updated to ${suggestion.color}. Undo is available.`)}));
 }
 function renderLibrary() {
  const selected=$('#preset-select').value||state.activePresetId||'';
@@ -1641,7 +1840,7 @@ function loadPreset(id) {
  draft=clone(preset);state.palette=palettes.findIndex(p=>p.id===draft.basePaletteId);state.font=draft.font;state.template=draft.template;state.activePresetId=preset.id;editHistory=[];
  syncControls();rememberDraft();renderAll();$('#preset-select').value=id;refreshSelectUI();setPresetMessage('Loaded “'+preset.name+'”. Edit its name and choose Update loaded preset to rename it.');
 }
-function renderAll() {renderPaletteList();renderEditor();renderPreview();renderMatrix();renderAudit();renderLibrary();}
+function renderAll() {$('#fix-status').textContent='';renderPaletteList();renderEditor();renderPreview();renderMatrix();renderAudit();renderLibrary();}
 
 restoreWorkbench();setStorageNotice(storageMessage);syncControls();
 $('#palette-search').addEventListener('input',renderPaletteList);
@@ -1653,6 +1852,8 @@ $$('[data-size]').forEach(b=>b.addEventListener('click',()=>{state.size=b.datase
 $$('[data-edit-mode]').forEach(b=>b.addEventListener('click',()=>{state.editMode=b.dataset.editMode;rememberDraft();renderEditor();renderPreview();renderAudit()}));
 $('#theme-name').addEventListener('input',e=>{draft.name=e.target.value;rememberDraft();$('#current-palette').textContent=draft.name||'Untitled theme'});
 $('#undo-edit').addEventListener('click',undoEdit);
+$('#fix-all').addEventListener('click',fixAll);
+$('#follow-primary').addEventListener('change',e=>{followPrimary=e.target.checked;rememberDraft()});
 $('#reset-mode').addEventListener('click',()=>{pushHistory();draft[state.editMode]=clone(palettes[state.palette][state.editMode]);rememberDraft();renderAll();toast(state.editMode+' mode restored to its original recipe.')});
 $('#audit-mode').addEventListener('change',renderAudit);$('#show-passing').addEventListener('change',renderAudit);
 $('#save-preset').addEventListener('click',()=>saveCurrent(false));$('#update-preset').addEventListener('click',()=>saveCurrent(true));

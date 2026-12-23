@@ -157,4 +157,55 @@ test('All template and gallery instances use unique IDs with complete label/ARIA
   }
 });
 
+const engine = require('../tools/atlas-engine.cjs');
+const BRANDS = ['#FF6B00', '#E53935', '#FFC107', '#22C55E', '#2563EB', '#7C3AED', '#EC4899', '#14B8A6', '#111111', '#38BDF8'];
+
+test('Setting primary, then Fix all, matches the agent tools for every palette and mode', () => {
+  const app = boot();
+  data.palettes.forEach((palette, index) => {
+    for (const mode of ['light', 'dark']) for (const primary of BRANDS) {
+      const label = `${primary} ${palette.id} ${mode}`;
+      const request = {palette: palette.id, overrides: {[mode]: {primary}}};
+      app.run(`state.palette = ${index}; draft = freshDraft(palettes[${index}]); state.editMode = '${mode}'; changeToken('primary', '${primary}')`);
+      const created = engine.createTheme(request).theme;
+      assert.deepEqual(app.read('[draft.light, draft.dark]'), [created.light, created.dark], label);
+      app.run('fixAll()');
+      const fixed = engine.createTheme({...request, fix: true}).theme;
+      assert.deepEqual(app.read('[draft.light, draft.dark]'), [fixed.light, fixed.dark], label + ' fixed');
+    }
+  });
+});
+
+test('Primary edits keep customized roles, refresh their fields, undo in one step, and can be switched off', () => {
+  const app = boot();
+  const source = data.palettes[0].light;
+  app.run("changeToken('hover', '#ABCDEF'); changeToken('primary', '#C24'); changeToken('primary', '#C2410C')");
+  assert.equal(app.read('draft.light.hover'), '#ABCDEF');
+  assert.notEqual(app.read('draft.light.link'), source.link);
+  assert.equal(app.element('#edit-link').value, app.read('draft.light.link'));
+  assert.deepEqual(app.read('draft.light'), engine.createTheme({palette: data.palettes[0].id, overrides: {light: {hover: '#ABCDEF', primary: '#C2410C'}}}).theme.light);
+  app.element('#undo-edit').click();
+  assert.equal(app.read('draft.light.primary'), '#CC2244');
+  app.element('#undo-edit').click();
+  assert.deepEqual(app.read('draft.light'), {...source, hover: '#ABCDEF'});
+  app.element('#follow-primary').checked = false; app.element('#follow-primary').fire('change');
+  app.run("changeToken('primary', '#C2410C')");
+  assert.deepEqual(app.read('draft.light'), {...source, hover: '#ABCDEF', primary: '#C2410C'});
+  assert.equal(boot(app.storage).read('followPrimary'), false);
+});
+
+test('Fix all explains a changed primary and does nothing to a passing theme', () => {
+  const app = boot();
+  app.run("changeToken('primary', '#FFC107')");
+  assert.equal(app.element('#fix-all').disabled, false);
+  app.element('#fix-all').click();
+  assert.match(app.element('#fix-status').textContent, /All listed pairs pass.*light\.primary changed from #FFC107/);
+  assert.equal(app.element('#fix-all').disabled, true);
+  app.element('#undo-edit').click();
+  assert.equal(app.read('draft.light.primary'), '#FFC107');
+  const clean = boot();
+  clean.run('fixAll()');
+  assert.equal(clean.read('editHistory.length'), 0);
+});
+
 console.log(`${passed} workbench integration checks passed.`);

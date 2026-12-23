@@ -43,7 +43,7 @@ AI agents such as Claude Code, Codex and Cursor can use the CLI directly, or con
 
 ## Develop and deploy
 
-Edit `src/` and run `python3 build-site.py`. The Python standard-library build generates both the standalone HTML and `dist/index.html`; no package installation or backend is required.
+Edit `src/` and run `python3 build-site.py`. The Python standard-library build generates the standalone HTML with embedded fonts, and `dist/` with separate font files that load on demand; no package installation or backend is required.
 
 ```sh
 node --test tests/*.test.cjs
